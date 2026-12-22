@@ -1,111 +1,234 @@
-
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Plus, Trash2 } from 'lucide-react'
+import AppShell from '../components/AppShell'
+import Modal from '../components/Modal'
 import api from '../services/api'
 
-function Performance() {
-  const navigate = useNavigate()
+function todayIso() {
+  return new Date().toISOString().slice(0, 10)
+}
 
+function Performance() {
   const [performances, setPerformances] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [modalOpen, setModalOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [form, setForm] = useState(() => ({
+    employee_id: '3',
+    review_date: todayIso(),
+    reviewer_name: 'Arjun Menon',
+    rating: '5',
+    strengths: '',
+    areas_for_improvement: '',
+    feedback: '',
+  }))
+
+  const refresh = async () => {
+    const res = await api.get('/performances/')
+    setPerformances(Array.isArray(res.data) ? res.data : [])
+  }
 
   useEffect(() => {
-    const fetchPerformances = async () => {
+    let active = true
+
+    async function load() {
       try {
-        const response = await api.get('/performances/')
-        setPerformances(response.data)
-      } catch (err) {
-        console.error('Error fetching performances:', err)
-        setError('Unable to load performance records.')
+        const res = await api.get('/performances/')
+        if (active) setPerformances(Array.isArray(res.data) ? res.data : [])
+      } catch {
+        if (active) setError('Unable to load performance records.')
       } finally {
-        setLoading(false)
+        if (active) setLoading(false)
       }
     }
 
-    fetchPerformances()
+    load()
+    return () => {
+      active = false
+    }
   }, [])
 
+  const handleCreate = async (e) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      await api.post('/performances/', {
+        ...form,
+        employee_id: Number(form.employee_id),
+        rating: Number(form.rating),
+      })
+      setModalOpen(false)
+      await refresh()
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Unable to save performance review.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDelete = async (id) => {
+    await api.delete(`/performances/${id}`)
+    await refresh()
+  }
+
   return (
-    <div className="min-h-screen bg-slate-50 p-6">
-      <div className="mx-auto max-w-7xl">
-
-        <button
-          onClick={() => navigate('/')}
-          className="mb-6 rounded-lg bg-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-300"
-        >
-          ← Back to Dashboard
-        </button>
-
-        <div className="mb-6">
-          <h1 className="text-3xl font-bold text-slate-800">
-            Performance Management
-          </h1>
-          <p className="mt-2 text-slate-500">
-            Manage and view employee performance reviews.
-          </p>
+    <AppShell
+      title="Performance"
+      subtitle="Optional Phase 2 module — employee evaluations & reviews"
+      actions={
+        <div className="flex justify-end w-full">
+          <button
+            type="button"
+            onClick={() => setModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-teal-800"
+          >
+            <Plus size={16} />
+            Add review
+          </button>
         </div>
-
-        <div className="mb-6 rounded-xl bg-white p-6 shadow-sm">
-          <p className="text-sm text-slate-500">Total Performance Reviews</p>
-          <h2 className="mt-2 text-3xl font-bold text-blue-600">
-            {performances.length}
-          </h2>
+      }
+    >
+      {error && (
+        <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {error}
         </div>
+      )}
 
-        <div className="overflow-x-auto rounded-xl bg-white p-6 shadow-sm">
-          <h2 className="mb-5 text-xl font-semibold text-slate-800">
-            Performance Records
-          </h2>
-
-          {loading ? (
-            <p className="text-slate-500">Loading performance records...</p>
-          ) : error ? (
-            <p className="text-red-500">{error}</p>
-          ) : performances.length === 0 ? (
-            <p className="text-slate-500">No performance records found.</p>
-          ) : (
-            <table className="w-full min-w-[1000px] text-left text-sm">
-              <thead className="bg-slate-100 text-slate-600">
+      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        {loading ? (
+          <p className="p-8 text-sm text-slate-500">Loading performance reviews...</p>
+        ) : performances.length === 0 ? (
+          <p className="p-8 text-center text-sm text-slate-500">No performance reviews recorded.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                 <tr>
-                  <th className="p-3">ID</th>
-                  <th className="p-3">Employee ID</th>
-                  <th className="p-3">Review Date</th>
-                  <th className="p-3">Reviewer</th>
-                  <th className="p-3">Rating</th>
-                  <th className="p-3">Strengths</th>
-                  <th className="p-3">Areas for Improvement</th>
-                  <th className="p-3">Feedback</th>
+                  <th className="px-4 py-3">Employee ID</th>
+                  <th className="px-4 py-3">Review Date</th>
+                  <th className="px-4 py-3">Reviewer</th>
+                  <th className="px-4 py-3">Rating</th>
+                  <th className="px-4 py-3">Strengths</th>
+                  <th className="px-4 py-3">Feedback</th>
+                  <th className="px-4 py-3 text-right">Action</th>
                 </tr>
               </thead>
-
-              <tbody>
-                {performances.map((performance) => (
-                  <tr
-                    key={performance.id}
-                    className="border-b border-slate-100 hover:bg-slate-50"
-                  >
-                    <td className="p-3">{performance.id}</td>
-                    <td className="p-3">{performance.employee_id}</td>
-                    <td className="p-3">{performance.review_date}</td>
-                    <td className="p-3">{performance.reviewer_name}</td>
-                    <td className="p-3 font-semibold text-blue-600">
-                      {performance.rating}/5
+              <tbody className="divide-y divide-slate-100">
+                {performances.map((perf) => (
+                  <tr key={perf.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3 tabular-nums font-medium text-slate-800">
+                      #{perf.employee_id}
                     </td>
-                    <td className="p-3">{performance.strengths}</td>
-                    <td className="p-3">
-                      {performance.areas_for_improvement}
+                    <td className="px-4 py-3 tabular-nums text-slate-600">{perf.review_date}</td>
+                    <td className="px-4 py-3 text-slate-700">{perf.reviewer_name}</td>
+                    <td className="px-4 py-3 font-semibold text-teal-700 tabular-nums">
+                      {perf.rating}/5
                     </td>
-                    <td className="p-3">{performance.feedback}</td>
+                    <td className="px-4 py-3 text-slate-600 max-w-xs">{perf.strengths || '—'}</td>
+                    <td className="px-4 py-3 text-slate-600 max-w-xs">{perf.feedback || '—'}</td>
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(perf.id)}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-700"
+                        title="Delete"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          )}
-        </div>
-
+          </div>
+        )}
       </div>
-    </div>
+
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Add performance review">
+        <form onSubmit={handleCreate} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Employee ID *</label>
+              <input
+                type="number"
+                min="1"
+                required
+                value={form.employee_id}
+                onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Rating (1–5) *</label>
+              <input
+                type="number"
+                min="1"
+                max="5"
+                required
+                value={form.rating}
+                onChange={(e) => setForm({ ...form, rating: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Reviewer *</label>
+              <input
+                type="text"
+                required
+                value={form.reviewer_name}
+                onChange={(e) => setForm({ ...form, reviewer_name: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Review Date *</label>
+              <input
+                type="date"
+                required
+                value={form.review_date}
+                onChange={(e) => setForm({ ...form, review_date: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Strengths</label>
+            <textarea
+              rows={2}
+              value={form.strengths}
+              onChange={(e) => setForm({ ...form, strengths: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Feedback</label>
+            <textarea
+              rows={2}
+              value={form.feedback}
+              onChange={(e) => setForm({ ...form, feedback: e.target.value })}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+            />
+          </div>
+          <div className="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+            >
+              {saving ? 'Saving...' : 'Save review'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </AppShell>
   )
 }
 

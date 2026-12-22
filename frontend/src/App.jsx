@@ -1,4 +1,3 @@
-
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 
 import Login from './pages/Login'
@@ -13,28 +12,10 @@ import Performance from './pages/Performance'
 import Users from './pages/Users'
 import Profile from './pages/Profile'
 import Dashboard from './Dashboard'
+import { getToken, getUserRole } from './utils/auth'
 
-// Read the role from the login token
-function getUserRole() {
-  const token = localStorage.getItem('access_token')
-
-  if (!token) return null
-
-  try {
-    const payload = token.split('.')[1]
-    const decoded = JSON.parse(
-      atob(payload.replace(/-/g, '+').replace(/_/g, '/'))
-    )
-
-    return decoded.role || null
-  } catch {
-    return null
-  }
-}
-
-// Protect pages according to user role
 function ProtectedRoute({ children, allowedRoles }) {
-  const token = localStorage.getItem('access_token')
+  const token = getToken()
   const role = getUserRole()
 
   if (!token || !role) {
@@ -55,7 +36,6 @@ function App() {
   return (
     <BrowserRouter>
       <Routes>
-
         <Route path="/login" element={<Login />} />
 
         <Route
@@ -158,7 +138,6 @@ function App() {
         />
 
         <Route path="*" element={<Navigate to="/" replace />} />
-
       </Routes>
     </BrowserRouter>
   )

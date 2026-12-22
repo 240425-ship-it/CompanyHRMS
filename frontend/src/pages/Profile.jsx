@@ -1,6 +1,4 @@
-
 import { useEffect, useState } from 'react'
-import api from '../services/api'
 import {
   UserRound,
   Mail,
@@ -8,124 +6,214 @@ import {
   Building2,
   BadgeCheck,
   Hash,
-  AlertCircle
+  MapPin,
+  AlertCircle,
 } from 'lucide-react'
+import AppShell from '../components/AppShell'
+import StatusBadge from '../components/StatusBadge'
+import api from '../services/api'
+
+const MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+]
 
 function Profile() {
   const [profile, setProfile] = useState(null)
+  const [attSummary, setAttSummary] = useState(null)
+  const [leaves, setLeaves] = useState([])
+  const [payrolls, setPayrolls] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   useEffect(() => {
-    const fetchProfile = async () => {
+    let active = true
+
+    async function load() {
       try {
-        const response = await api.get('/users/me/profile')
-        setProfile(response.data)
+        const res = await api.get('/users/me/profile')
+        if (!active) return
+        setProfile(res.data)
+
+        const empId = res.data?.employee?.id
+        if (empId) {
+          const [sumRes, leaveRes, payRes] = await Promise.all([
+            api.get(`/attendance/summary/${empId}`),
+            api.get(`/leaves/employee/${empId}/history`),
+            api.get(`/payroll/employee/${empId}/history`),
+          ])
+          if (!active) return
+          setAttSummary(sumRes.data)
+          setLeaves(Array.isArray(leaveRes.data) ? leaveRes.data : [])
+          setPayrolls(Array.isArray(payRes.data) ? payRes.data : [])
+        }
       } catch (err) {
-        setError(
-          err.response?.data?.detail ||
-          'Unable to load employee profile'
-        )
+        if (active) {
+          setError(err.response?.data?.detail || 'Unable to load employee profile.')
+        }
       } finally {
-        setLoading(false)
+        if (active) setLoading(false)
       }
     }
 
-    fetchProfile()
+    load()
+    return () => {
+      active = false
+    }
   }, [])
 
-  if (loading) {
-    return <div className="p-8 text-gray-600">Loading profile...</div>
-  }
+  const employee = profile?.employee
 
-  if (error) {
-    return (
-      <div className="m-6 rounded-lg bg-red-50 p-4 text-red-700">
-        <AlertCircle className="mr-2 inline" size={18} />
-        {error}
-      </div>
-    )
-  }
-
-  const employee = profile.employee
-
-  const details = [
-    { label: 'Employee ID', value: employee.employee_id, icon: Hash },
-    { label: 'Full Name', value: employee.name, icon: UserRound },
-    { label: 'Email Address', value: employee.email_address, icon: Mail },
-    { label: 'Phone Number', value: employee.phone_no, icon: Phone },
-    { label: 'Department', value: employee.department_name, icon: Building2 },
-    { label: 'Username', value: profile.username, icon: UserRound },
-    { label: 'Account Role', value: profile.role, icon: BadgeCheck }
-  ]
+  const details = employee
+    ? [
+        { label: 'Employee ID', value: employee.employee_id, icon: Hash },
+        { label: 'Full Name', value: employee.name, icon: UserRound },
+        { label: 'Work Email', value: employee.email_address, icon: Mail },
+        { label: 'Phone Number', value: employee.phone_no, icon: Phone },
+        { label: 'Department', value: employee.department_name || 'Unassigned', icon: Building2 },
+        { label: 'Account Role', value: profile.role, icon: BadgeCheck },
+        { label: 'Local Address', value: employee.local_address || '—', icon: MapPin },
+        { label: 'Home Address', value: employee.home_address || '—', icon: MapPin },
+      ]
+    : []
 
   return (
-    <div className="min-h-screen bg-gray-50 p-6">
-      <div className="mx-auto max-w-5xl">
-
-        <div className="mb-6">
-          <h1 className="text-2xl font-bold text-gray-800">
-            My Profile
-          </h1>
-          <p className="mt-1 text-sm text-gray-500">
-            View your personal and employment information.
-          </p>
+    <AppShell
+      title="My Profile"
+      subtitle="Personal information, attendance summary, and salary history"
+    >
+      {loading ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-500">
+          Loading your profile...
         </div>
-
-        <div className="mb-6 rounded-xl bg-white p-6 shadow-sm">
-          <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-blue-100 text-blue-700">
-              <UserRound size={32} />
+      ) : error ? (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 flex items-center gap-2">
+          <AlertCircle size={18} />
+          <span>{error}</span>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {/* Header Card */}
+          <div className="rounded-xl border border-slate-200 bg-white p-6 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-teal-700 text-xl font-bold text-white">
+                {employee.name.charAt(0)}
+              </div>
+              <div>
+                <h2 className="text-xl font-bold text-slate-900">{employee.name}</h2>
+                <p className="text-sm text-slate-500">
+                  <span className="font-mono">{employee.employee_id}</span> · {employee.department_name || 'Unassigned'}
+                </p>
+              </div>
             </div>
+            <StatusBadge status="Active" />
+          </div>
 
-            <div>
-              <h2 className="text-xl font-semibold text-gray-800">
-                {employee.name}
-              </h2>
-              <p className="text-sm text-gray-500">
-                {employee.employee_id}
-              </p>
-              <span className="mt-2 inline-block rounded-full bg-green-100 px-3 py-1 text-xs font-medium text-green-700">
-                Active Account
-              </span>
+          {/* Info Grid */}
+          <div className="rounded-xl border border-slate-200 bg-white p-6">
+            <h3 className="text-base font-semibold text-slate-900 mb-4">
+              Employee Details
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {details.map((item) => {
+                const Icon = item.icon
+                return (
+                  <div
+                    key={item.label}
+                    className="flex items-start gap-3 rounded-lg border border-slate-100 bg-slate-50/70 p-3.5"
+                  >
+                    <div className="rounded-lg bg-teal-50 p-2 text-teal-700">
+                      <Icon size={17} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs text-slate-500">{item.label}</p>
+                      <p className="mt-0.5 text-sm font-medium text-slate-900 break-words">
+                        {item.value}
+                      </p>
+                    </div>
+                  </div>
+                )
+              })}
             </div>
           </div>
-        </div>
 
-        <div className="rounded-xl bg-white p-6 shadow-sm">
-          <h2 className="mb-5 text-lg font-semibold text-gray-800">
-            Employee Information
-          </h2>
-
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            {details.map((item) => {
-              const Icon = item.icon
-
-              return (
-                <div
-                  key={item.label}
-                  className="flex items-start gap-3 rounded-lg border border-gray-100 p-4"
-                >
-                  <div className="rounded-lg bg-blue-50 p-2 text-blue-600">
-                    <Icon size={20} />
-                  </div>
-
-                  <div className="min-w-0">
-                    <p className="text-xs text-gray-500">
-                      {item.label}
-                    </p>
-                    <p className="mt-1 break-words font-medium text-gray-800">
-                      {item.value || 'Not provided'}
-                    </p>
-                  </div>
+          {/* Attendance Summary + Salary History */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="rounded-xl border border-slate-200 bg-white p-6">
+              <h3 className="text-base font-semibold text-slate-900 mb-4">
+                Attendance Summary
+              </h3>
+              {attSummary ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {[
+                    ['Total', attSummary.total_records, 'text-slate-900'],
+                    ['Present', attSummary.present_days, 'text-emerald-700'],
+                    ['Absent', attSummary.absent_days, 'text-rose-700'],
+                    ['Leave', attSummary.leave_days, 'text-indigo-700'],
+                  ].map(([label, val, tone]) => (
+                    <div key={label} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                      <p className="text-xs text-slate-500">{label}</p>
+                      <p className={`mt-1 text-xl font-bold tabular-nums ${tone}`}>{val}</p>
+                    </div>
+                  ))}
                 </div>
-              )
-            })}
+              ) : (
+                <p className="text-sm text-slate-500">No attendance summary yet.</p>
+              )}
+
+              <h4 className="text-sm font-semibold text-slate-800 mt-6 mb-3">
+                Recent Leave Requests
+              </h4>
+              {leaves.length === 0 ? (
+                <p className="text-sm text-slate-500">No leave requests found.</p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {leaves.slice(0, 4).map((l) => (
+                    <div key={l.id} className="flex items-center justify-between py-2.5 text-sm">
+                      <div>
+                        <p className="font-medium text-slate-800">{l.leave_type}</p>
+                        <p className="text-xs text-slate-500 tabular-nums">
+                          {l.start_date} → {l.end_date}
+                        </p>
+                      </div>
+                      <StatusBadge status={l.status} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-6">
+              <h3 className="text-base font-semibold text-slate-900 mb-4">
+                Salary History
+              </h3>
+              {payrolls.length === 0 ? (
+                <p className="text-sm text-slate-500">No payroll records available yet.</p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {payrolls.map((p) => (
+                    <div key={p.id} className="flex items-center justify-between py-3 text-sm">
+                      <div>
+                        <p className="font-medium text-slate-900">
+                          {MONTHS[(p.pay_month || 1) - 1]} {p.pay_year}
+                        </p>
+                        <p className="text-xs text-slate-500 tabular-nums">
+                          Basic ₹{Number(p.basic_salary).toLocaleString('en-IN')} · Net{' '}
+                          <strong className="text-slate-800">
+                            ₹{Number(p.net_salary).toLocaleString('en-IN')}
+                          </strong>
+                        </p>
+                      </div>
+                      <StatusBadge status={p.payment_status} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
-
-      </div>
-    </div>
+      )}
+    </AppShell>
   )
 }
 
