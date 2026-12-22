@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, Lock } from 'lucide-react'
+import { ArrowRight, Eye, EyeOff, Lock } from 'lucide-react'
 import api from '../services/api'
 import { setToken } from '../utils/auth'
 
@@ -9,6 +9,7 @@ function Login() {
 
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [honeypot, setHoneypot] = useState('')
 
   const [fieldErrors, setFieldErrors] = useState({})
@@ -44,10 +45,11 @@ function Login() {
       setToken(response.data.access_token)
       navigate('/', { replace: true })
     } catch (err) {
-      setError(
-        err.response?.data?.detail ||
-          'Sign in failed. Check your credentials or backend connection.'
-      )
+      if (!err.response) {
+        setError('Cannot reach the backend server. Make sure FastAPI is running on port 8000.')
+      } else {
+        setError(err.response?.data?.detail || 'Sign in failed. Check your credentials.')
+      }
     } finally {
       setLoading(false)
     }
@@ -124,16 +126,26 @@ function Login() {
               <label htmlFor="login-password" className="mb-1.5 block text-sm font-medium text-slate-800">
                 Password
               </label>
-              <input
-                id="login-password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15"
-                placeholder="Enter password"
-                autoComplete="current-password"
-                required
-              />
+              <div className="relative">
+                <input
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 pl-3.5 pr-10 py-2.5 text-sm text-slate-900 outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15"
+                  placeholder="Enter password"
+                  autoComplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 hover:text-slate-800"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                </button>
+              </div>
               {fieldErrors.password && (
                 <p className="mt-1 text-xs font-medium text-rose-700">{fieldErrors.password}</p>
               )}

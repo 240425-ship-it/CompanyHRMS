@@ -190,6 +190,12 @@ def create_user(
                 detail="This employee already has a user account",
             )
 
+    if len(data.password.encode("utf-8")) > 72:
+        raise HTTPException(
+            status_code=400,
+            detail="Password cannot exceed 72 bytes.",
+        )
+
     hashed_password = pwd_context.hash(data.password)
 
     new_user = User(
@@ -220,10 +226,15 @@ def login_user(
         User.username == data.username
     ).first()
 
-    if user is None or not pwd_context.verify(
-        data.password,
-        user.hashed_password
-    ):
+    try:
+        password_valid = user is not None and pwd_context.verify(
+            data.password,
+            user.hashed_password,
+        )
+    except ValueError:
+        password_valid = False
+
+    if not password_valid:
         raise HTTPException(
             status_code=401,
             detail="Invalid username or password"
