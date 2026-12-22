@@ -11,10 +11,10 @@ import {
   Check,
   X,
 } from 'lucide-react'
-import AppShell from './components/AppShell'
-import StatusBadge from './components/StatusBadge'
-import api from './services/api'
-import { getCurrentSessionUser } from './utils/auth'
+import AppShell from '../components/AppShell'
+import StatusBadge from '../components/StatusBadge'
+import api from '../services/api'
+import { getCurrentSessionUser } from '../utils/auth'
 
 function getTodayIso() {
   return new Date().toISOString().slice(0, 10)

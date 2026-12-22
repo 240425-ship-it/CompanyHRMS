@@ -1,6 +1,5 @@
 
 from datetime import datetime, timedelta, timezone
-import os
 
 from jose import jwt, JWTError
 from passlib.context import CryptContext
@@ -9,11 +8,13 @@ from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
-    Body
+    Body,
+    Request,
 )
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
+from backend.config import ACCESS_TOKEN_EXPIRE_MINUTES, ALGORITHM, SECRET_KEY
 from backend.database.connection import get_db
 from backend.models.user import User
 from backend.models.employee import Employee
@@ -21,30 +22,23 @@ from backend.schemas.user import (
     UserCreate,
     UserLogin,
     UserResponse,
-    TokenResponse
+    TokenResponse,
 )
+from backend.security import check_rate_limit, reject_honeypot
 
 
 router = APIRouter(
     prefix="/users",
-    tags=["User & Role Management"]
+    tags=["User & Role Management"],
 )
 
 
 pwd_context = CryptContext(
     schemes=["bcrypt"],
-    deprecated="auto"
+    deprecated="auto",
 )
 
 security = HTTPBearer(auto_error=False)
-
-SECRET_KEY = os.getenv(
-    "SECRET_KEY",
-    "development-secret-change-this-before-deployment"
-)
-
-ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60
 
 ALLOWED_ROLES = ["Admin", "HR", "Employee"]
 
@@ -135,27 +129,44 @@ def require_roles(*allowed_roles):
     return role_checker
 
 
-# API 1: Register User
-@router.post("/register", response_model=UserResponse)
-def register_user(
-    data: UserCreate,
-    db: Session = Depends(get_db)
-):
-    if data.role != "Employee":
+def ensure_self_or_hr(current_user: User, employee_id: int) -> None:
+    """Allow Admin/HR access to any employee or Employees access to their own record."""
+    if current_user.role in ["Admin", "HR"]:
+        return
+    if current_user.employee_id is None or current_user.employee_id != employee_id:
         raise HTTPException(
             status_code=403,
-            detail="Public registration is only allowed for Employee accounts"
+            detail="You do not have permission to access another employee's record",
+        )
+
+
+# API 1: Create User (Admin and HR only)
+@router.post("/", response_model=UserResponse)
+def create_user(
+    data: UserCreate,
+    current_user: User = Depends(require_roles("Admin", "HR")),
+    db: Session = Depends(get_db),
+):
+    if data.role not in ALLOWED_ROLES:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid role. Choose Admin, HR or Employee.",
+        )
+
+    if data.role == "Admin" and current_user.role != "Admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only an Admin can create another Admin account.",
         )
 
     existing_user = db.query(User).filter(
-        (User.username == data.username) |
-        (User.email == data.email)
+        (User.username == data.username) | (User.email == data.email)
     ).first()
 
     if existing_user:
         raise HTTPException(
-            status_code=400,
-            detail="Username or email already exists"
+            status_code=409,
+            detail="Username or email already exists",
         )
 
     if data.employee_id is not None:
@@ -166,7 +177,7 @@ def register_user(
         if employee is None:
             raise HTTPException(
                 status_code=404,
-                detail="Employee not found"
+                detail="Employee not found",
             )
 
         linked_user = db.query(User).filter(
@@ -176,7 +187,7 @@ def register_user(
         if linked_user:
             raise HTTPException(
                 status_code=409,
-                detail="This employee already has a user account"
+                detail="This employee already has a user account",
             )
 
     hashed_password = pwd_context.hash(data.password)
@@ -185,8 +196,8 @@ def register_user(
         username=data.username,
         email=data.email,
         hashed_password=hashed_password,
-        role="Employee",
-        employee_id=data.employee_id
+        role=data.role,
+        employee_id=data.employee_id,
     )
 
     db.add(new_user)
@@ -199,9 +210,12 @@ def register_user(
 # API 2: User Login
 @router.post("/login", response_model=TokenResponse)
 def login_user(
+    request: Request,
     data: UserLogin,
     db: Session = Depends(get_db)
 ):
+    check_rate_limit(request, bucket="login", max_attempts=20, window_seconds=60)
+    reject_honeypot(data.website)
     user = db.query(User).filter(
         User.username == data.username
     ).first()
@@ -224,7 +238,9 @@ def login_user(
     access_token = create_access_token(
         data={
             "sub": str(user.id),
-            "role": user.role
+            "role": user.role,
+            "username": user.username,
+            "employee_id": user.employee_id,
         }
     )
 
@@ -344,6 +360,12 @@ def update_user_role(
             detail="User not found"
         )
 
+    if (role == "Admin" or user.role == "Admin") and current_user.role != "Admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only an Admin can assign or modify Admin roles."
+        )
+
     if user.role == "Admin" and role != "Admin" and user.is_active:
         active_admins = db.query(User).filter(
             User.role == "Admin",
@@ -388,6 +410,12 @@ def update_user_status(
         raise HTTPException(
             status_code=404,
             detail="User not found"
+        )
+
+    if user.role == "Admin" and current_user.role != "Admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only an Admin can change an Admin account status."
         )
 
     if user.role == "Admin" and user.is_active and not is_active:

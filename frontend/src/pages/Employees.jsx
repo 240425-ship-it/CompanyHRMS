@@ -141,10 +141,27 @@ function Employees() {
   const handleSave = async (e) => {
     e.preventDefault()
     setFormError('')
+
+    if (!form.employee_id.trim() || !form.name.trim()) {
+      setFormError('Employee ID and Full Name are required.')
+      return
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email_address.trim())) {
+      setFormError('Please enter a valid work email address.')
+      return
+    }
+    if (form.phone_no.trim() && !/^[+\d\s()-]{7,20}$/.test(form.phone_no.trim())) {
+      setFormError('Please enter a valid phone number.')
+      return
+    }
+
     setSaving(true)
 
     const payload = {
       ...form,
+      employee_id: form.employee_id.trim(),
+      name: form.name.trim(),
+      email_address: form.email_address.trim(),
       department_id: form.department_id ? Number(form.department_id) : null,
     }
 
@@ -479,11 +496,10 @@ function Employees() {
 
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
-                Phone Number *
+                Phone Number
               </label>
               <input
                 type="text"
-                required
                 value={form.phone_no}
                 onChange={(e) => setForm({ ...form, phone_no: e.target.value })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
@@ -510,11 +526,10 @@ function Employees() {
 
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
-                National ID *
+                National ID
               </label>
               <input
                 type="text"
-                required
                 value={form.national_id}
                 onChange={(e) => setForm({ ...form, national_id: e.target.value })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"

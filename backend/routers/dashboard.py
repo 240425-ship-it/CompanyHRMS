@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from backend.database.connection import get_db
 from backend.models.employee import Employee
 from backend.models.department import Department
+from backend.routers.user import require_roles
 
 
 router = APIRouter(
@@ -16,6 +17,7 @@ router = APIRouter(
 # API 1: Get Dashboard Statistics
 @router.get("/statistics")
 def get_dashboard_statistics(
+    current_user=Depends(require_roles("Admin", "HR")),
     db: Session = Depends(get_db)
 ):
     total_employees = db.query(Employee).count()

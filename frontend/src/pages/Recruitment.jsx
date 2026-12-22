@@ -17,11 +17,11 @@ function Recruitment() {
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState(() => ({
     job_title: '',
-    department: 'Engineering',
+    department: '',
     job_description: '',
     vacancies: 1,
     employment_type: 'Full-Time',
-    location: 'Bengaluru',
+    location: '',
     application_deadline: defaultDeadlineIso(),
     status: 'Open',
   }))

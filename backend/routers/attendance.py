@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from backend.database.connection import get_db
 from backend.models.attendance import Attendance
 from backend.models.employee import Employee
+from backend.routers.user import ensure_self_or_hr, get_current_user, require_roles
 from backend.schemas.attendance import (
     AttendanceCreate,
     AttendanceResponse
@@ -21,8 +22,10 @@ router = APIRouter(
 @router.post("/", response_model=AttendanceResponse)
 def mark_attendance(
     attendance: AttendanceCreate,
+    current_user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    ensure_self_or_hr(current_user, attendance.employee_id)
     employee = db.query(Employee).filter(
         Employee.id == attendance.employee_id
     ).first()
@@ -56,15 +59,21 @@ def mark_attendance(
 # API 2: Get All Attendance Records
 @router.get("/", response_model=list[AttendanceResponse])
 def get_attendance_records(
+    current_user=Depends(require_roles("Admin", "HR")),
     db: Session = Depends(get_db)
 ):
-    return db.query(Attendance).all()
+    return (
+        db.query(Attendance)
+        .order_by(Attendance.attendance_date.desc(), Attendance.id.desc())
+        .all()
+    )
 
 
 # API 3: Get Attendance by Record ID
 @router.get("/{attendance_id}", response_model=AttendanceResponse)
 def get_attendance(
     attendance_id: int,
+    current_user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     attendance = db.query(Attendance).filter(
@@ -77,6 +86,7 @@ def get_attendance(
             detail="Attendance record not found"
         )
 
+    ensure_self_or_hr(current_user, attendance.employee_id)
     return attendance
 
 
@@ -87,8 +97,10 @@ def get_attendance(
 )
 def get_employee_attendance(
     employee_id: int,
+    current_user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    ensure_self_or_hr(current_user, employee_id)
     employee = db.query(Employee).filter(
         Employee.id == employee_id
     ).first()
@@ -108,8 +120,10 @@ def get_employee_attendance(
 @router.get("/summary/{employee_id}")
 def get_attendance_summary(
     employee_id: int,
+    current_user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    ensure_self_or_hr(current_user, employee_id)
     employee = db.query(Employee).filter(
         Employee.id == employee_id
     ).first()
@@ -154,6 +168,7 @@ def get_attendance_summary(
 def update_attendance(
     attendance_id: int,
     attendance_data: AttendanceCreate,
+    current_user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     attendance = db.query(Attendance).filter(
@@ -165,6 +180,9 @@ def update_attendance(
             status_code=404,
             detail="Attendance record not found"
         )
+
+    ensure_self_or_hr(current_user, attendance.employee_id)
+    ensure_self_or_hr(current_user, attendance_data.employee_id)
 
     employee = db.query(Employee).filter(
         Employee.id == attendance_data.employee_id
@@ -201,6 +219,7 @@ def update_attendance(
 @router.delete("/{attendance_id}")
 def delete_attendance(
     attendance_id: int,
+    current_user=Depends(require_roles("Admin", "HR")),
     db: Session = Depends(get_db)
 ):
     attendance = db.query(Attendance).filter(

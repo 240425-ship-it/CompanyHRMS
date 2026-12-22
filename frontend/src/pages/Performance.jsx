@@ -15,9 +15,9 @@ function Performance() {
   const [modalOpen, setModalOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState(() => ({
-    employee_id: '3',
+    employee_id: '',
     review_date: todayIso(),
-    reviewer_name: 'Arjun Menon',
+    reviewer_name: '',
     rating: '5',
     strengths: '',
     areas_for_improvement: '',

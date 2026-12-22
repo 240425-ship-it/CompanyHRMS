@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { NavLink, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard,
   UserRound,
@@ -16,11 +16,8 @@ import {
   Menu,
   X,
   LogOut,
-  RotateCcw,
-  Database,
 } from 'lucide-react'
 import { clearSession, getCurrentSessionUser } from '../utils/auth'
-import { isMockModeEnabled, resetDemoData, setApiMode } from '../services/api'
 
 const coreMenuItems = [
   { name: 'Dashboard', icon: LayoutDashboard, path: '/', roles: ['Admin', 'HR', 'Employee'] },
@@ -44,7 +41,6 @@ function AppShell({ title, subtitle, actions, children }) {
   const sessionUser = getCurrentSessionUser()
   const role = sessionUser?.role || 'Employee'
   const username = sessionUser?.username || role
-  const mockEnabled = isMockModeEnabled()
 
   const [mobileOpen, setMobileOpen] = useState(false)
   const [quickSearch, setQuickSearch] = useState('')
@@ -66,39 +62,35 @@ function AppShell({ title, subtitle, actions, children }) {
     }
   }
 
-  const handleResetDemo = () => {
-    resetDemoData()
-    window.location.reload()
-  }
-
-  const handleToggleMode = () => {
-    setApiMode(mockEnabled ? 'live' : 'mock')
-    clearSession()
-    navigate('/login', { replace: true })
-  }
-
   const renderNav = (onNavigate) => (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between border-b border-slate-800 px-5 py-5">
-        <div>
-          <span className="text-lg font-bold tracking-tight text-white">
-            Company<span className="text-teal-400">HRMS</span>
-          </span>
-          <p className="mt-0.5 text-xs text-slate-400">Workforce Operations</p>
-        </div>
+        <Link to="/" className="flex items-center gap-3">
+          <img
+            src="/favicon.svg"
+            alt="CompanyHRMS logo"
+            className="h-8 w-8 rounded-lg shrink-0"
+          />
+          <div>
+            <span className="text-lg font-bold tracking-tight text-white">
+              Company<span className="text-teal-300">HRMS</span>
+            </span>
+            <p className="mt-0.5 text-xs text-slate-300">Workforce Operations</p>
+          </div>
+        </Link>
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
+          className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white lg:hidden"
           aria-label="Close navigation"
         >
-          <X size={18} />
+          <X size={18} aria-hidden="true" />
         </button>
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6" aria-label="Main navigation">
         <div>
-          <p className="px-3 mb-2 text-xs font-semibold text-slate-500">
+          <p className="px-3 mb-2 text-xs font-semibold text-slate-300">
             Core HR
           </p>
           <div className="space-y-1">
@@ -113,12 +105,12 @@ function AppShell({ title, subtitle, actions, children }) {
                   className={({ isActive }) =>
                     `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
                       isActive
-                        ? 'bg-teal-600 text-white'
-                        : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                        ? 'bg-teal-700 text-white'
+                        : 'text-slate-200 hover:bg-slate-800 hover:text-white'
                     }`
                   }
                 >
-                  <Icon size={18} />
+                  <Icon size={18} aria-hidden="true" />
                   <span>{item.name}</span>
                 </NavLink>
               )
@@ -128,7 +120,7 @@ function AppShell({ title, subtitle, actions, children }) {
 
         {visibleSecondary.length > 0 && (
           <div>
-            <p className="px-3 mb-2 text-xs font-semibold text-slate-500">
+            <p className="px-3 mb-2 text-xs font-semibold text-slate-300">
               Talent &amp; Growth
             </p>
             <div className="space-y-1">
@@ -142,12 +134,12 @@ function AppShell({ title, subtitle, actions, children }) {
                     className={({ isActive }) =>
                       `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition ${
                         isActive
-                          ? 'bg-teal-600 text-white'
-                          : 'text-slate-400 hover:bg-slate-800/80 hover:text-white'
+                          ? 'bg-teal-700 text-white'
+                          : 'text-slate-200 hover:bg-slate-800 hover:text-white'
                       }`
                     }
                   >
-                    <Icon size={17} />
+                    <Icon size={17} aria-hidden="true" />
                     <span>{item.name}</span>
                   </NavLink>
                 )
@@ -157,31 +149,8 @@ function AppShell({ title, subtitle, actions, children }) {
         )}
       </nav>
 
-      <div className="border-t border-slate-800 p-4 space-y-2.5">
-        <div className="flex items-center justify-between rounded-lg bg-slate-800/70 px-3 py-2 text-xs">
-          <span className="flex items-center gap-2 text-slate-300">
-            <Database size={14} className={mockEnabled ? 'text-teal-400' : 'text-sky-400'} />
-            {mockEnabled ? 'Dummy Backend' : 'Live FastAPI'}
-          </span>
-          <button
-            type="button"
-            onClick={handleToggleMode}
-            className="font-medium text-teal-400 hover:text-teal-300"
-          >
-            Switch
-          </button>
-        </div>
-
-        {mockEnabled && (
-          <button
-            type="button"
-            onClick={handleResetDemo}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
-          >
-            <RotateCcw size={13} />
-            Reset demo data
-          </button>
-        )}
+      <div className="border-t border-slate-800 px-5 py-4 text-xs text-slate-300">
+        CompanyHRMS © 2026
       </div>
     </div>
   )
@@ -197,7 +166,7 @@ function AppShell({ title, subtitle, actions, children }) {
       {mobileOpen && (
         <div className="fixed inset-0 z-40 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-slate-950/50"
+            className="fixed inset-0 bg-slate-950/60"
             onClick={() => setMobileOpen(false)}
           />
           <aside className="relative z-10 w-64 bg-slate-900 text-white h-full">
@@ -214,17 +183,17 @@ function AppShell({ title, subtitle, actions, children }) {
               <button
                 type="button"
                 onClick={() => setMobileOpen(true)}
-                className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+                className="rounded-lg p-2 text-slate-700 hover:bg-slate-100 lg:hidden"
                 aria-label="Open menu"
               >
-                <Menu size={20} />
+                <Menu size={20} aria-hidden="true" />
               </button>
               <div className="min-w-0">
                 <h1 className="truncate text-lg sm:text-xl font-bold text-slate-900">
                   {title}
                 </h1>
                 {subtitle && (
-                  <p className="truncate text-xs sm:text-sm text-slate-500">
+                  <p className="truncate text-xs sm:text-sm text-slate-600">
                     {subtitle}
                   </p>
                 )}
@@ -235,15 +204,16 @@ function AppShell({ title, subtitle, actions, children }) {
               {['Admin', 'HR'].includes(role) && (
                 <form
                   onSubmit={handleQuickSearch}
-                  className="hidden md:flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 focus-within:border-teal-600 focus-within:bg-white"
+                  className="hidden md:flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 focus-within:border-teal-700 focus-within:bg-white"
                 >
-                  <Search size={15} className="text-slate-400" />
+                  <Search size={15} className="text-slate-500" aria-hidden="true" />
                   <input
                     type="text"
                     value={quickSearch}
                     onChange={(e) => setQuickSearch(e.target.value)}
                     placeholder="Find employee..."
-                    className="w-40 bg-transparent text-sm text-slate-700 placeholder:text-slate-400 outline-none"
+                    aria-label="Find employee"
+                    className="w-40 bg-transparent text-sm text-slate-800 placeholder:text-slate-500 outline-none"
                   />
                 </form>
               )}
@@ -253,17 +223,17 @@ function AppShell({ title, subtitle, actions, children }) {
                   {username.charAt(0).toUpperCase()}
                 </div>
                 <div className="text-left leading-tight">
-                  <p className="text-xs font-semibold text-slate-800">{username}</p>
-                  <p className="text-[11px] text-slate-500">{role}</p>
+                  <p className="text-xs font-semibold text-slate-900">{username}</p>
+                  <p className="text-[11px] text-slate-600">{role}</p>
                 </div>
               </div>
 
               <button
                 type="button"
                 onClick={handleLogout}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 transition"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-800 transition"
               >
-                <LogOut size={15} />
+                <LogOut size={15} aria-hidden="true" />
                 <span className="hidden sm:inline">Logout</span>
               </button>
             </div>
@@ -279,10 +249,23 @@ function AppShell({ title, subtitle, actions, children }) {
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1400px] w-full mx-auto">
           {children}
         </main>
+
+        <footer className="border-t border-slate-200 bg-white px-4 sm:px-6 py-4 text-xs text-slate-600">
+          <div className="mx-auto max-w-[1400px] flex flex-wrap items-center justify-between gap-3">
+            <span>CompanyHRMS Workforce Operations</span>
+            <div className="flex items-center gap-4">
+              <Link to="/privacy" className="font-medium text-slate-700 hover:text-teal-800 hover:underline">
+                Privacy Policy
+              </Link>
+              <Link to="/terms" className="font-medium text-slate-700 hover:text-teal-800 hover:underline">
+                Terms &amp; Conditions
+              </Link>
+            </div>
+          </div>
+        </footer>
       </div>
     </div>
   )
 }
 
 export default AppShell
-

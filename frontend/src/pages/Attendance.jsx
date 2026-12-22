@@ -207,6 +207,16 @@ function Attendance() {
   const handleSave = async (e) => {
     e.preventDefault()
     setFormError('')
+
+    if (!form.employee_id || !form.attendance_date) {
+      setFormError('Employee and date are required.')
+      return
+    }
+    if (form.check_in && form.check_out && form.check_out <= form.check_in) {
+      setFormError('Check-out time must be later than check-in time.')
+      return
+    }
+
     setSaving(true)
 
     const payload = {

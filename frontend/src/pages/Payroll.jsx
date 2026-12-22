@@ -140,6 +140,20 @@ function Payroll() {
   const handleSave = async (e) => {
     e.preventDefault()
     setFormError('')
+
+    const basic = Number(form.basic_salary)
+    const allowances = Number(form.allowances || 0)
+    const deductions = Number(form.deductions || 0)
+
+    if (Number.isNaN(basic) || basic < 0 || allowances < 0 || deductions < 0) {
+      setFormError('Salary, allowances, and deductions must be zero or positive numbers.')
+      return
+    }
+    if (basic + allowances - deductions < 0) {
+      setFormError('Deductions cannot exceed total earnings.')
+      return
+    }
+
     setSaving(true)
 
     const payload = {

@@ -4,12 +4,14 @@ from sqlalchemy.orm import Session
 from backend.database.connection import get_db
 from backend.models.training import Training
 from backend.models.employee import Employee
+from backend.routers.user import require_roles
 from backend.schemas.training import TrainingCreate, TrainingResponse
 
 
 router = APIRouter(
     prefix="/trainings",
-    tags=["Training Management"]
+    tags=["Training Management"],
+    dependencies=[Depends(require_roles("Admin", "HR"))],
 )
 
 

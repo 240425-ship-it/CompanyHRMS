@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from backend.database.connection import get_db
 from backend.models.recruitment import Recruitment
+from backend.routers.user import require_roles
 from backend.schemas.recruitment import (
     RecruitmentCreate,
     RecruitmentResponse
@@ -10,7 +11,8 @@ from backend.schemas.recruitment import (
 
 router = APIRouter(
     prefix="/recruitments",
-    tags=["Recruitment Management"]
+    tags=["Recruitment Management"],
+    dependencies=[Depends(require_roles("Admin", "HR"))],
 )
 
 

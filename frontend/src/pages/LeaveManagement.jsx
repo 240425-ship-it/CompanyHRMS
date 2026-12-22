@@ -133,6 +133,20 @@ function LeaveManagement() {
   const handleApplyLeave = async (e) => {
     e.preventDefault()
     setFormError('')
+
+    if (!form.start_date || !form.end_date) {
+      setFormError('Start date and end date are required.')
+      return
+    }
+    if (form.end_date < form.start_date) {
+      setFormError('End date cannot be earlier than start date.')
+      return
+    }
+    if (form.reason.trim().length < 3) {
+      setFormError('Please provide a brief reason (at least 3 characters).')
+      return
+    }
+
     setSaving(true)
 
     try {

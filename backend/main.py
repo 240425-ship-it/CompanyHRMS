@@ -1,8 +1,10 @@
-
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+from sqlalchemy import text
 
-from backend.database.connection import engine, Base
+from backend.config import ALLOWED_ORIGINS, FORCE_HTTPS
+from backend.database.connection import Base, engine
 
 from backend.models.employee import Employee
 from backend.models.department import Department
@@ -24,18 +26,39 @@ from backend.routers.performance import router as performance_router
 from backend.routers.training import router as training_router
 from backend.routers.user import router as user_router
 from backend.routers.reports import router as reports_router
+from backend.routers.dashboard import router as dashboard_router
 
 
 app = FastAPI(
     title="Company HRMS",
     description="Human Resource Management System",
-    version="1.0.0"
+    version="1.0.0",
 )
+
+
+@app.middleware("http")
+async def enforce_https_and_security_headers(request: Request, call_next):
+    """Redirect insecure HTTP requests in production and attach security headers."""
+    if FORCE_HTTPS:
+        proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+        host = request.url.hostname or ""
+        if proto == "http" and host not in {"localhost", "127.0.0.1"}:
+            https_url = str(request.url.replace(scheme="https"))
+            return RedirectResponse(url=https_url, status_code=307)
+
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if FORCE_HTTPS:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
 
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -49,8 +72,16 @@ Base.metadata.create_all(bind=engine)
 def home():
     return {
         "message": "Welcome to Company HRMS!",
-        "status": "Backend is running successfully"
+        "status": "Backend is running successfully",
     }
+
+
+@app.get("/health")
+def health_check():
+    """Verify application and Neon PostgreSQL database connectivity."""
+    with engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+    return {"status": "ok", "database": "connected"}
 
 
 app.include_router(employee_router)
@@ -63,3 +94,4 @@ app.include_router(performance_router)
 app.include_router(training_router)
 app.include_router(user_router)
 app.include_router(reports_router)
+app.include_router(dashboard_router)

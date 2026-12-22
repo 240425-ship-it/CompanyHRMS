@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from backend.database.connection import get_db
 from backend.models.department import Department
 from backend.models.employee import Employee
+from backend.routers.user import get_current_user, require_roles
 from backend.schemas.department import DepartmentCreate, DepartmentResponse
 from backend.schemas.employee import EmployeeResponse
 
@@ -19,6 +20,7 @@ router = APIRouter(
 @router.post("/", response_model=DepartmentResponse)
 def create_department(
     department: DepartmentCreate,
+    current_user=Depends(require_roles("Admin", "HR")),
     db: Session = Depends(get_db)
 ):
     new_department = Department(**department.model_dump())
@@ -32,7 +34,10 @@ def create_department(
 
 # API 2: Get All Departments
 @router.get("/", response_model=list[DepartmentResponse])
-def get_departments(db: Session = Depends(get_db)):
+def get_departments(
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
     departments = db.query(Department).all()
 
     for department in departments:
@@ -47,6 +52,7 @@ def get_departments(db: Session = Depends(get_db)):
 @router.get("/{department_id}", response_model=DepartmentResponse)
 def get_department(
     department_id: int,
+    current_user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     department = db.query(Department).filter(
@@ -73,6 +79,7 @@ def get_department(
 )
 def get_department_employees(
     department_id: int,
+    current_user=Depends(require_roles("Admin", "HR")),
     db: Session = Depends(get_db)
 ):
     department = db.query(Department).filter(
@@ -95,6 +102,7 @@ def get_department_employees(
 def update_department(
     department_id: int,
     department_data: DepartmentCreate,
+    current_user=Depends(require_roles("Admin", "HR")),
     db: Session = Depends(get_db)
 ):
     department = db.query(Department).filter(
@@ -124,6 +132,7 @@ def update_department(
 @router.delete("/{department_id}")
 def delete_department(
     department_id: int,
+    current_user=Depends(require_roles("Admin", "HR")),
     db: Session = Depends(get_db)
 ):
     department = db.query(Department).filter(

@@ -1,0 +1,17 @@
+User-agent: *
+Allow: /login
+Allow: /privacy
+Allow: /terms
+Disallow: /employees
+Disallow: /departments
+Disallow: /payroll
+Disallow: /attendance
+Disallow: /leaves
+Disallow: /users
+Disallow: /profile
+Disallow: /recruitments
+Disallow: /training
+Disallow: /performance
+
+Sitemap: /sitemap.xml
+

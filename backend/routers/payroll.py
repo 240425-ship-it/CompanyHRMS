@@ -7,6 +7,7 @@ from datetime import date
 from backend.database.connection import get_db
 from backend.models.payroll import Payroll
 from backend.models.employee import Employee
+from backend.routers.user import ensure_self_or_hr, get_current_user, require_roles
 from backend.schemas.payroll import PayrollCreate, PayrollResponse
 
 
@@ -20,6 +21,7 @@ router = APIRouter(
 @router.post("/", response_model=PayrollResponse)
 def create_payroll(
     payroll: PayrollCreate,
+    current_user=Depends(require_roles("Admin", "HR")),
     db: Session = Depends(get_db)
 ):
     employee = db.query(Employee).filter(
@@ -69,8 +71,12 @@ def create_payroll(
             detail="Deductions exceed total earnings"
         )
 
+    payroll_data = payroll.model_dump()
+    if payroll_data.get("payment_status") == "Paid" and payroll_data.get("payment_date") is None:
+        payroll_data["payment_date"] = date.today()
+
     new_payroll = Payroll(
-        **payroll.model_dump(),
+        **payroll_data,
         net_salary=net_salary
     )
 
@@ -83,8 +89,15 @@ def create_payroll(
 
 # API 2: Get All Payroll Records
 @router.get("/", response_model=list[PayrollResponse])
-def get_payrolls(db: Session = Depends(get_db)):
-    return db.query(Payroll).all()
+def get_payrolls(
+    current_user=Depends(require_roles("Admin", "HR")),
+    db: Session = Depends(get_db)
+):
+    return (
+        db.query(Payroll)
+        .order_by(Payroll.pay_year.desc(), Payroll.pay_month.desc(), Payroll.id.desc())
+        .all()
+    )
 
 
 # API 3: Get Employee Salary History
@@ -94,8 +107,10 @@ def get_payrolls(db: Session = Depends(get_db)):
 )
 def get_employee_salary_history(
     employee_id: int,
+    current_user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    ensure_self_or_hr(current_user, employee_id)
     employee = db.query(Employee).filter(
         Employee.id == employee_id
     ).first()
@@ -118,6 +133,7 @@ def get_employee_salary_history(
 @router.get("/{payroll_id}", response_model=PayrollResponse)
 def get_payroll(
     payroll_id: int,
+    current_user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     payroll = db.query(Payroll).filter(
@@ -130,6 +146,7 @@ def get_payroll(
             detail="Payroll record not found"
         )
 
+    ensure_self_or_hr(current_user, payroll.employee_id)
     return payroll
 
 
@@ -138,6 +155,7 @@ def get_payroll(
 def update_payroll(
     payroll_id: int,
     payroll_data: PayrollCreate,
+    current_user=Depends(require_roles("Admin", "HR")),
     db: Session = Depends(get_db)
 ):
     payroll = db.query(Payroll).filter(
@@ -216,6 +234,7 @@ def update_payroll(
 @router.delete("/{payroll_id}")
 def delete_payroll(
     payroll_id: int,
+    current_user=Depends(require_roles("Admin", "HR")),
     db: Session = Depends(get_db)
 ):
     payroll = db.query(Payroll).filter(
@@ -240,6 +259,7 @@ def delete_payroll(
 @router.put("/{payroll_id}/pay")
 def mark_salary_paid(
     payroll_id: int,
+    current_user=Depends(require_roles("Admin", "HR")),
     db: Session = Depends(get_db)
 ):
     payroll = db.query(Payroll).filter(
