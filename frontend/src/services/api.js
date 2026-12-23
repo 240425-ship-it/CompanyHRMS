@@ -1,8 +1,9 @@
 import axios from 'axios'
-import { getToken } from '../utils/auth'
+import { clearSession, getToken } from '../utils/auth'
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000',
+  timeout: 20000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -17,6 +18,23 @@ api.interceptors.request.use((config) => {
 
   return config
 })
+
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error.response?.status
+    const reqUrl = error.config?.url || ''
+
+    if (status === 401 && !reqUrl.includes('/users/login')) {
+      clearSession()
+      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+        window.location.assign('/login')
+      }
+    }
+
+    return Promise.reject(error)
+  }
+)
 
 // Get all users
 export const getUsers = async () => {

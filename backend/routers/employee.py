@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.database.connection import get_db
@@ -16,8 +17,11 @@ router = APIRouter(
 
 
 def _normalize_employee_payload(employee_data: EmployeeCreate) -> dict:
-    """Convert blank optional string fields to None to satisfy nullable unique indexes."""
+    """Trim required identifiers and convert blank optional strings to None."""
     payload = employee_data.model_dump()
+    payload["employee_id"] = payload["employee_id"].strip()
+    payload["name"] = payload["name"].strip()
+    payload["email_address"] = payload["email_address"].strip().lower()
     optional_fields = (
         "phone_no",
         "national_id",
@@ -175,7 +179,14 @@ def delete_employee(
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
 
-    db.delete(employee)
-    db.commit()
+    try:
+        db.delete(employee)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot delete employee while linked attendance, leave, payroll, or user records exist.",
+        )
 
     return {"message": "Employee deleted successfully"}

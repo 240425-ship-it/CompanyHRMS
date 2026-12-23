@@ -4,15 +4,19 @@ const toneByStatus = {
   paid: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   active: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   completed: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  valid: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   open: 'bg-teal-50 text-teal-700 ring-teal-200',
   scheduled: 'bg-sky-50 text-sky-700 ring-sky-200',
+  upcoming: 'bg-sky-50 text-sky-700 ring-sky-200',
   pending: 'bg-amber-50 text-amber-800 ring-amber-200',
   late: 'bg-amber-50 text-amber-800 ring-amber-200',
+  'expiring soon': 'bg-amber-50 text-amber-800 ring-amber-200',
   'half-day': 'bg-orange-50 text-orange-700 ring-orange-200',
   leave: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
   absent: 'bg-rose-50 text-rose-700 ring-rose-200',
   rejected: 'bg-rose-50 text-rose-700 ring-rose-200',
   inactive: 'bg-rose-50 text-rose-700 ring-rose-200',
+  expired: 'bg-rose-50 text-rose-700 ring-rose-200',
   closed: 'bg-slate-100 text-slate-600 ring-slate-200',
   cancelled: 'bg-slate-100 text-slate-600 ring-slate-200',
 }
@@ -30,4 +34,3 @@ function StatusBadge({ status }) {
 }
 
 export default StatusBadge
-

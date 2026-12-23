@@ -23,8 +23,15 @@ def _normalize_database_url(raw_url: str | None) -> str:
     return url
 
 
+def _parse_bool(value: str | None, default: bool = False) -> bool:
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes"}
+
+
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower()
-FORCE_HTTPS = os.getenv("FORCE_HTTPS", "false").strip().lower() in {"1", "true", "yes"}
+FORCE_HTTPS = _parse_bool(os.getenv("FORCE_HTTPS"), default=(ENVIRONMENT == "production"))
+ENABLE_DOCS = _parse_bool(os.getenv("ENABLE_DOCS"), default=(ENVIRONMENT != "production"))
 
 DATABASE_URL = _normalize_database_url(os.getenv("DATABASE_URL"))
 
@@ -45,5 +52,8 @@ _raw_origins = os.getenv(
     "ALLOWED_ORIGINS",
     "http://localhost:5173,http://127.0.0.1:5173",
 )
-ALLOWED_ORIGINS = [origin.strip() for origin in _raw_origins.split(",") if origin.strip()]
-
+ALLOWED_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in _raw_origins.split(",")
+    if origin.strip()
+]

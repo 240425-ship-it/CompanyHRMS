@@ -461,7 +461,7 @@ function Attendance() {
               onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-teal-600"
             >
-              {employees.slice(0, 100).map((emp) => (
+              {employees.map((emp) => (
                 <option key={emp.id} value={emp.id}>
                   {emp.employee_id} — {emp.name}
                 </option>

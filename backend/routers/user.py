@@ -159,8 +159,11 @@ def create_user(
             detail="Only an Admin can create another Admin account.",
         )
 
+    username = data.username.strip()
+    email = data.email.strip().lower()
+
     existing_user = db.query(User).filter(
-        (User.username == data.username) | (User.email == data.email)
+        (User.username == username) | (User.email == email)
     ).first()
 
     if existing_user:
@@ -199,8 +202,8 @@ def create_user(
     hashed_password = pwd_context.hash(data.password)
 
     new_user = User(
-        username=data.username,
-        email=data.email,
+        username=username,
+        email=email,
         hashed_password=hashed_password,
         role=data.role,
         employee_id=data.employee_id,
@@ -223,7 +226,7 @@ def login_user(
     check_rate_limit(request, bucket="login", max_attempts=20, window_seconds=60)
     reject_honeypot(data.website)
     user = db.query(User).filter(
-        User.username == data.username
+        User.username == data.username.strip()
     ).first()
 
     try:

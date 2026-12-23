@@ -1,3 +1,4 @@
+import logging
 import sys
 from pathlib import Path
 
@@ -7,10 +8,11 @@ if str(ROOT_DIR) not in sys.path:
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
-from backend.config import ALLOWED_ORIGINS, FORCE_HTTPS
+from backend.config import ALLOWED_ORIGINS, ENABLE_DOCS, FORCE_HTTPS
 from backend.database.connection import Base, engine
 
 from backend.models.employee import Employee
@@ -22,6 +24,7 @@ from backend.models.recruitment import Recruitment
 from backend.models.performance import Performance
 from backend.models.training import Training
 from backend.models.user import User
+from backend.models.document import EmployeeDocument
 
 from backend.routers.employee import router as employee_router
 from backend.routers.department import router as department_router
@@ -34,12 +37,17 @@ from backend.routers.training import router as training_router
 from backend.routers.user import router as user_router
 from backend.routers.reports import router as reports_router
 from backend.routers.dashboard import router as dashboard_router
+from backend.routers.document import router as document_router
 
+logger = logging.getLogger("companyhrms")
 
 app = FastAPI(
     title="Company HRMS",
     description="Human Resource Management System",
     version="1.0.0",
+    docs_url="/docs" if ENABLE_DOCS else None,
+    redoc_url="/redoc" if ENABLE_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_DOCS else None,
 )
 
 
@@ -61,6 +69,13 @@ async def enforce_https_and_security_headers(request: Request, call_next):
     if FORCE_HTTPS:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Return a clean JSON error without exposing internal tracebacks in production."""
+    logger.exception("Unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
 app.add_middleware(
@@ -85,9 +100,16 @@ def home():
 
 @app.get("/health")
 def health_check():
-    """Verify application and Neon PostgreSQL database connectivity."""
-    with engine.connect() as conn:
-        conn.execute(text("SELECT 1"))
+    """Verify application and PostgreSQL database connectivity."""
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        logger.error("Database health check failed: %s", exc)
+        return JSONResponse(
+            status_code=503,
+            content={"status": "error", "database": "unreachable"},
+        )
     return {"status": "ok", "database": "connected"}
 
 
@@ -102,3 +124,4 @@ app.include_router(training_router)
 app.include_router(user_router)
 app.include_router(reports_router)
 app.include_router(dashboard_router)
+app.include_router(document_router)

@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import AppShell from '../components/AppShell'
+import DocumentExpiryGrid from '../components/DocumentExpiryGrid'
 import StatusBadge from '../components/StatusBadge'
 import api from '../services/api'
 import { getCurrentSessionUser } from '../utils/auth'
@@ -27,43 +28,49 @@ function Dashboard() {
   const isAdminOrHr = ['Admin', 'HR'].includes(role)
 
   const [loading, setLoading] = useState(true)
-  const [employeeCount, setEmployeeCount] = useState(0)
+  const [employees, setEmployees] = useState([])
   const [departments, setDepartments] = useState([])
   const [leaves, setLeaves] = useState([])
   const [attendance, setAttendance] = useState([])
   const [payrolls, setPayrolls] = useState([])
+  const [documents, setDocuments] = useState([])
   const [actionBusyId, setActionBusyId] = useState(null)
 
   const loadDashboard = async () => {
     try {
       if (isAdminOrHr) {
-        const [empRes, deptRes, leaveRes, attRes, payRes] = await Promise.all([
+        const [empRes, deptRes, leaveRes, attRes, payRes, docRes] = await Promise.all([
           api.get('/employees/'),
           api.get('/departments/'),
           api.get('/leaves/'),
           api.get('/attendance/'),
           api.get('/payroll/'),
+          api.get('/documents/'),
         ])
         const empData = Array.isArray(empRes.data) ? empRes.data : empRes.data.employees || []
         const deptData = Array.isArray(deptRes.data) ? deptRes.data : deptRes.data.departments || []
         const leaveData = Array.isArray(leaveRes.data) ? leaveRes.data : leaveRes.data.leaves || []
         const attData = Array.isArray(attRes.data) ? attRes.data : attRes.data.attendance || []
         const payData = Array.isArray(payRes.data) ? payRes.data : payRes.data.payrolls || []
+        const docData = Array.isArray(docRes.data) ? docRes.data : []
 
-        setEmployeeCount(empData.length)
+        setEmployees(empData)
         setDepartments(deptData)
         setLeaves(leaveData)
         setAttendance(attData)
         setPayrolls(payData)
+        setDocuments(docData)
       } else {
         const empId = session?.employeeId
         if (empId) {
-          const [leaveRes, attRes] = await Promise.all([
+          const [leaveRes, attRes, docRes] = await Promise.all([
             api.get(`/leaves/employee/${empId}/history`),
             api.get(`/attendance/employee/${empId}`),
+            api.get(`/documents/employee/${empId}`),
           ])
           setLeaves(Array.isArray(leaveRes.data) ? leaveRes.data : [])
           setAttendance(Array.isArray(attRes.data) ? attRes.data : [])
+          setDocuments(Array.isArray(docRes.data) ? docRes.data : [])
         }
       }
     } catch (err) {
@@ -79,12 +86,13 @@ function Dashboard() {
     async function init() {
       try {
         if (isAdminOrHr) {
-          const [empRes, deptRes, leaveRes, attRes, payRes] = await Promise.all([
+          const [empRes, deptRes, leaveRes, attRes, payRes, docRes] = await Promise.all([
             api.get('/employees/'),
             api.get('/departments/'),
             api.get('/leaves/'),
             api.get('/attendance/'),
             api.get('/payroll/'),
+            api.get('/documents/'),
           ])
           if (!active) return
           const empData = Array.isArray(empRes.data) ? empRes.data : empRes.data.employees || []
@@ -92,20 +100,24 @@ function Dashboard() {
           const leaveData = Array.isArray(leaveRes.data) ? leaveRes.data : leaveRes.data.leaves || []
           const attData = Array.isArray(attRes.data) ? attRes.data : attRes.data.attendance || []
           const payData = Array.isArray(payRes.data) ? payRes.data : payRes.data.payrolls || []
+          const docData = Array.isArray(docRes.data) ? docRes.data : []
 
-          setEmployeeCount(empData.length)
+          setEmployees(empData)
           setDepartments(deptData)
           setLeaves(leaveData)
           setAttendance(attData)
           setPayrolls(payData)
+          setDocuments(docData)
         } else if (session?.employeeId) {
-          const [leaveRes, attRes] = await Promise.all([
+          const [leaveRes, attRes, docRes] = await Promise.all([
             api.get(`/leaves/employee/${session.employeeId}/history`),
             api.get(`/attendance/employee/${session.employeeId}`),
+            api.get(`/documents/employee/${session.employeeId}`),
           ])
           if (!active) return
           setLeaves(Array.isArray(leaveRes.data) ? leaveRes.data : [])
           setAttendance(Array.isArray(attRes.data) ? attRes.data : [])
+          setDocuments(Array.isArray(docRes.data) ? docRes.data : [])
         }
       } catch (err) {
         console.error('Dashboard load error:', err)
@@ -130,6 +142,7 @@ function Dashboard() {
     }
   }
 
+  const employeeCount = employees.length
   const pendingLeaves = leaves.filter((l) => l.status?.toLowerCase() === 'pending')
   const paidPayrolls = payrolls.filter((p) => p.payment_status === 'Paid').length
   const pendingPayrolls = payrolls.filter((p) => p.payment_status !== 'Paid').length
@@ -144,7 +157,7 @@ function Dashboard() {
       subtitle={`Signed in as ${session?.username || role} (${role})`}
     >
       {loading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-500">
+        <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600">
           Loading workspace summary...
         </div>
       ) : isAdminOrHr ? (
@@ -157,15 +170,15 @@ function Dashboard() {
               className="rounded-xl border border-slate-200 bg-white p-5 text-left hover:border-teal-400 transition"
             >
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-slate-500">Total Employees</span>
+                <span className="text-sm font-medium text-slate-600">Total Employees</span>
                 <span className="rounded-lg bg-teal-50 p-2 text-teal-700">
-                  <Users size={18} />
+                  <Users size={18} aria-hidden="true" />
                 </span>
               </div>
               <p className="mt-3 text-3xl font-bold text-slate-900 tabular-nums">
                 {employeeCount.toLocaleString()}
               </p>
-              <p className="mt-1 text-xs text-slate-500">Across {departments.length} departments</p>
+              <p className="mt-1 text-xs text-slate-600">Across {departments.length} departments</p>
             </button>
 
             <button
@@ -174,15 +187,15 @@ function Dashboard() {
               className="rounded-xl border border-slate-200 bg-white p-5 text-left hover:border-teal-400 transition"
             >
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-slate-500">Today&apos;s Check-ins</span>
+                <span className="text-sm font-medium text-slate-600">Today&apos;s Check-ins</span>
                 <span className="rounded-lg bg-emerald-50 p-2 text-emerald-700">
-                  <CalendarCheck size={18} />
+                  <CalendarCheck size={18} aria-hidden="true" />
                 </span>
               </div>
               <p className="mt-3 text-3xl font-bold text-slate-900 tabular-nums">
                 {presentToday}
               </p>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-slate-600">
                 {todayAttendance.length} logged today ({attendance.length} total records)
               </p>
             </button>
@@ -193,15 +206,15 @@ function Dashboard() {
               className="rounded-xl border border-slate-200 bg-white p-5 text-left hover:border-teal-400 transition"
             >
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-slate-500">Pending Leaves</span>
+                <span className="text-sm font-medium text-slate-600">Pending Leaves</span>
                 <span className="rounded-lg bg-amber-50 p-2 text-amber-700">
-                  <CalendarDays size={18} />
+                  <CalendarDays size={18} aria-hidden="true" />
                 </span>
               </div>
               <p className="mt-3 text-3xl font-bold text-slate-900 tabular-nums">
                 {pendingLeaves.length}
               </p>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-slate-600">
                 Out of {leaves.length} total requests
               </p>
             </button>
@@ -212,19 +225,27 @@ function Dashboard() {
               className="rounded-xl border border-slate-200 bg-white p-5 text-left hover:border-teal-400 transition"
             >
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-slate-500">Payroll Status</span>
+                <span className="text-sm font-medium text-slate-600">Payroll Status</span>
                 <span className="rounded-lg bg-sky-50 p-2 text-sky-700">
-                  <Wallet size={18} />
+                  <Wallet size={18} aria-hidden="true" />
                 </span>
               </div>
               <p className="mt-3 text-3xl font-bold text-slate-900 tabular-nums">
                 {paidPayrolls}/{payrolls.length}
               </p>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-slate-600">
                 {pendingPayrolls} pending disbursement
               </p>
             </button>
           </div>
+
+          {/* Documents Expiry Grid */}
+          <DocumentExpiryGrid
+            documents={documents}
+            employees={employees}
+            isAdminOrHr
+            onRefresh={loadDashboard}
+          />
 
           {/* Main Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -235,7 +256,7 @@ function Dashboard() {
                   <h2 className="text-base font-semibold text-slate-900">
                     Pending Leave Approvals
                   </h2>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-600">
                     Approve or reject employee requests directly
                   </p>
                 </div>
@@ -244,12 +265,12 @@ function Dashboard() {
                   onClick={() => navigate('/leaves')}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800"
                 >
-                  View all <ArrowRight size={14} />
+                  View all <ArrowRight size={14} aria-hidden="true" />
                 </button>
               </div>
 
               {pendingLeaves.length === 0 ? (
-                <div className="p-8 text-center text-sm text-slate-500">
+                <div className="p-8 text-center text-sm text-slate-600">
                   All caught up — no pending leave requests right now.
                 </div>
               ) : (
@@ -266,7 +287,7 @@ function Dashboard() {
                           </span>
                           <StatusBadge status={leave.leave_type} />
                         </div>
-                        <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                        <p className="mt-1 text-xs text-slate-600 tabular-nums">
                           {leave.start_date} to {leave.end_date} — {leave.reason}
                         </p>
                       </div>
@@ -278,7 +299,7 @@ function Dashboard() {
                           onClick={() => handleLeaveDecision(leave.id, 'approve')}
                           className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                         >
-                          <Check size={13} />
+                          <Check size={13} aria-hidden="true" />
                           Approve
                         </button>
                         <button
@@ -287,7 +308,7 @@ function Dashboard() {
                           onClick={() => handleLeaveDecision(leave.id, 'reject')}
                           className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
                         >
-                          <X size={13} />
+                          <X size={13} aria-hidden="true" />
                           Reject
                         </button>
                       </div>
@@ -304,7 +325,7 @@ function Dashboard() {
                   <h2 className="text-base font-semibold text-slate-900">
                     Headcount by Department
                   </h2>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-600">
                     Distribution across {employeeCount.toLocaleString()} active profiles
                   </p>
                 </div>
@@ -313,33 +334,37 @@ function Dashboard() {
                   onClick={() => navigate('/departments')}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800"
                 >
-                  Manage <ArrowRight size={14} />
+                  Manage <ArrowRight size={14} aria-hidden="true" />
                 </button>
               </div>
 
               <div className="p-5 space-y-3.5">
-                {departments.map((dept) => {
-                  const count = dept.employee_count || 0
-                  const pct = employeeCount > 0 ? Math.round((count / employeeCount) * 100) : 0
-                  return (
-                    <div key={dept.id}>
-                      <div className="flex items-center justify-between text-sm mb-1">
-                        <span className="font-medium text-slate-800">
-                          {dept.department_name}
-                        </span>
-                        <span className="text-xs text-slate-500 tabular-nums">
-                          {count} ({pct}%)
-                        </span>
+                {departments.length === 0 ? (
+                  <p className="text-sm text-slate-600">No departments created yet.</p>
+                ) : (
+                  departments.map((dept) => {
+                    const count = dept.employee_count || 0
+                    const pct = employeeCount > 0 ? Math.round((count / employeeCount) * 100) : 0
+                    return (
+                      <div key={dept.id}>
+                        <div className="flex items-center justify-between text-sm mb-1">
+                          <span className="font-medium text-slate-800">
+                            {dept.department_name}
+                          </span>
+                          <span className="text-xs text-slate-600 tabular-nums">
+                            {count} ({pct}%)
+                          </span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-teal-600"
+                            style={{ width: `${Math.max(pct, 3)}%` }}
+                          />
+                        </div>
                       </div>
-                      <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-teal-600"
-                          style={{ width: `${Math.max(pct, 3)}%` }}
-                        />
-                      </div>
-                    </div>
-                  )
-                })}
+                    )
+                  })
+                )}
               </div>
             </div>
           </div>
@@ -361,10 +386,10 @@ function Dashboard() {
                   className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-700 hover:border-teal-400 hover:text-teal-800 transition"
                 >
                   <span className="flex items-center gap-2.5">
-                    <Icon size={17} className="text-teal-700" />
+                    <Icon size={17} className="text-teal-700" aria-hidden="true" />
                     {item.label}
                   </span>
-                  <ArrowRight size={15} className="text-slate-400" />
+                  <ArrowRight size={15} className="text-slate-500" aria-hidden="true" />
                 </button>
               )
             })}
@@ -375,7 +400,7 @@ function Dashboard() {
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <p className="text-sm font-medium text-slate-500">Attendance Logs</p>
+              <p className="text-sm font-medium text-slate-600">Attendance Logs</p>
               <p className="mt-2 text-3xl font-bold text-slate-900 tabular-nums">
                 {attendance.length}
               </p>
@@ -384,12 +409,12 @@ function Dashboard() {
                 onClick={() => navigate('/attendance')}
                 className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800"
               >
-                Open attendance <ArrowRight size={13} />
+                Open attendance <ArrowRight size={13} aria-hidden="true" />
               </button>
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <p className="text-sm font-medium text-slate-500">My Leave Requests</p>
+              <p className="text-sm font-medium text-slate-600">My Leave Requests</p>
               <p className="mt-2 text-3xl font-bold text-slate-900 tabular-nums">
                 {leaves.length}
               </p>
@@ -398,14 +423,14 @@ function Dashboard() {
                 onClick={() => navigate('/leaves')}
                 className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800"
               >
-                Apply or view leaves <ArrowRight size={13} />
+                Apply or view leaves <ArrowRight size={13} aria-hidden="true" />
               </button>
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <p className="text-sm font-medium text-slate-500">Employee Profile</p>
+              <p className="text-sm font-medium text-slate-600">Employee Profile</p>
               <p className="mt-2 text-lg font-semibold text-slate-900 flex items-center gap-2">
-                <UserRound size={20} className="text-teal-700" />
+                <UserRound size={20} className="text-teal-700" aria-hidden="true" />
                 {session?.username}
               </p>
               <button
@@ -413,10 +438,13 @@ function Dashboard() {
                 onClick={() => navigate('/profile')}
                 className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800"
               >
-                View profile &amp; payslips <ArrowRight size={13} />
+                View profile &amp; payslips <ArrowRight size={13} aria-hidden="true" />
               </button>
             </div>
           </div>
+
+          {/* Employee's Document Expiries */}
+          <DocumentExpiryGrid documents={documents} isAdminOrHr={false} />
 
           <div className="rounded-xl border border-slate-200 bg-white">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
@@ -431,14 +459,14 @@ function Dashboard() {
             </div>
 
             {leaves.length === 0 ? (
-              <p className="p-6 text-sm text-slate-500">No leave applications submitted yet.</p>
+              <p className="p-6 text-sm text-slate-600">No leave applications submitted yet.</p>
             ) : (
               <div className="divide-y divide-slate-100">
                 {leaves.slice(0, 5).map((leave) => (
                   <div key={leave.id} className="flex items-center justify-between px-5 py-3.5">
                     <div>
                       <p className="text-sm font-medium text-slate-800">{leave.leave_type}</p>
-                      <p className="text-xs text-slate-500 tabular-nums">
+                      <p className="text-xs text-slate-600 tabular-nums">
                         {leave.start_date} to {leave.end_date} — {leave.reason}
                       </p>
                     </div>

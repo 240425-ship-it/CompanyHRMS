@@ -35,6 +35,12 @@ class Employee(Base):
         back_populates="employees"
     )
 
+    documents = relationship(
+        "EmployeeDocument",
+        back_populates="employee",
+        cascade="all, delete-orphan",
+    )
+
     # Get Department Name
     @property
     def department_name(self):

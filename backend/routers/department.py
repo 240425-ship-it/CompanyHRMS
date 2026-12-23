@@ -145,6 +145,10 @@ def delete_department(
             detail="Department not found"
         )
 
+    db.query(Employee).filter(
+        Employee.department_id == department_id
+    ).update({"department_id": None})
+
     db.delete(department)
     db.commit()
 

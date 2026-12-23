@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import CookieConsent from './components/CookieConsent'
+import ErrorBoundary from './components/ErrorBoundary'
 import { getToken, getUserRole } from './utils/auth'
 import { trackPageView } from './utils/analytics'
 import { usePageMeta } from './utils/usePageMeta'
@@ -82,7 +83,8 @@ function PageFallback() {
 
 function App() {
   return (
-    <BrowserRouter>
+    <ErrorBoundary>
+      <BrowserRouter>
       <RouteObserver />
       <Suspense fallback={<PageFallback />}>
         <Routes>
@@ -193,7 +195,8 @@ function App() {
         </Routes>
       </Suspense>
       <CookieConsent />
-    </BrowserRouter>
+      </BrowserRouter>
+    </ErrorBoundary>
   )
 }
 

@@ -8,3 +8,4 @@ from .performance import Performance
 from .recruitment import Recruitment
 from .training import Training
 from .user import User
+from .document import EmployeeDocument
