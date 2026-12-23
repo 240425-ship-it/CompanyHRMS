@@ -1,0 +1,25 @@
+# Git & docs
+.git/
+.gitignore
+
+# Virtual environments & caches
+venv/
+.venv/
+backend/venv/
+backend/.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Environment secrets (pass via --env-file at runtime, never bake into image)
+.env
+.env.*
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Frontend build artifacts & dependencies
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+
