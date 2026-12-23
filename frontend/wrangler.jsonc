@@ -1,9 +1,8 @@
 {
-  "name": "company-hrms",
-  "compatibility_date": "2026-12-24",
+  "name": "companyhrms",
+  "compatibility_date": "2026-01-01",
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application"
   }
 }
-
