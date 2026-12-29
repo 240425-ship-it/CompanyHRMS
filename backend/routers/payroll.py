@@ -1,5 +1,6 @@
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from decimal import Decimal
 from datetime import date
@@ -15,6 +16,84 @@ router = APIRouter(
     prefix="/payroll",
     tags=["Payroll"]
 )
+
+
+class MonthlyPayrollGenerateRequest(BaseModel):
+    pay_month: int
+    pay_year: int
+    department_id: int | None = None
+    branch_area: str | None = None
+
+
+# Generate monthly payroll entries from saved Employee salary structures
+@router.post("/generate-monthly")
+def generate_monthly_payroll(
+    req: MonthlyPayrollGenerateRequest,
+    current_user=Depends(require_roles("Admin", "HR")),
+    db: Session = Depends(get_db),
+):
+    if not 1 <= req.pay_month <= 12:
+        raise HTTPException(status_code=400, detail="Invalid pay month")
+    if req.pay_year < 2000:
+        raise HTTPException(status_code=400, detail="Invalid pay year")
+
+    emp_query = db.query(Employee)
+    if req.department_id is not None:
+        emp_query = emp_query.filter(Employee.department_id == req.department_id)
+    if req.branch_area:
+        emp_query = emp_query.filter(Employee.branch_area.ilike(f"%{req.branch_area.strip()}%"))
+
+    employees = emp_query.all()
+    existing_emp_ids = {
+        row[0]
+        for row in db.query(Payroll.employee_id)
+        .filter(Payroll.pay_month == req.pay_month, Payroll.pay_year == req.pay_year)
+        .all()
+    }
+
+    created_count = 0
+    skipped_existing = 0
+    skipped_no_salary = 0
+
+    for emp in employees:
+        if emp.id in existing_emp_ids:
+            skipped_existing += 1
+            continue
+
+        basic = Decimal(str(emp.basic_salary or 0))
+        allowances = Decimal(str(emp.allowances or 0))
+        deductions = Decimal(str(emp.default_deductions or 0))
+
+        if basic <= 0:
+            skipped_no_salary += 1
+            continue
+
+        net_salary = basic + allowances - deductions
+        if net_salary < 0:
+            skipped_no_salary += 1
+            continue
+
+        db.add(
+            Payroll(
+                employee_id=emp.id,
+                pay_month=req.pay_month,
+                pay_year=req.pay_year,
+                basic_salary=basic,
+                allowances=allowances,
+                deductions=deductions,
+                net_salary=net_salary,
+                payment_status="Pending",
+            )
+        )
+        created_count += 1
+
+    db.commit()
+    return {
+        "created_count": created_count,
+        "skipped_existing": skipped_existing,
+        "skipped_no_salary": skipped_no_salary,
+        "message": f"Generated {created_count} payroll entries for {req.pay_month}/{req.pay_year}.",
+    }
 
 
 # API 1: Create Payroll

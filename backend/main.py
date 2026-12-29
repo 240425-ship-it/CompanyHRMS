@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.config import ALLOWED_ORIGINS, ENABLE_DOCS, FORCE_HTTPS
-from backend.database.connection import Base, engine
+from backend.database.connection import Base, engine, ensure_schema_columns
 
 from backend.models.employee import Employee
 from backend.models.department import Department
@@ -25,6 +25,8 @@ from backend.models.performance import Performance
 from backend.models.training import Training
 from backend.models.user import User
 from backend.models.document import EmployeeDocument
+from backend.models.shift import Timetable, Shift
+from backend.models.device import BiometricDevice, BiometricPunchLog
 
 from backend.routers.employee import router as employee_router
 from backend.routers.department import router as department_router
@@ -38,6 +40,7 @@ from backend.routers.user import router as user_router
 from backend.routers.reports import router as reports_router
 from backend.routers.dashboard import router as dashboard_router
 from backend.routers.document import router as document_router
+from backend.routers.device import router as device_router
 
 logger = logging.getLogger("companyhrms")
 
@@ -88,6 +91,7 @@ app.add_middleware(
 
 
 Base.metadata.create_all(bind=engine)
+ensure_schema_columns()
 
 
 @app.get("/")
@@ -125,3 +129,4 @@ app.include_router(user_router)
 app.include_router(reports_router)
 app.include_router(dashboard_router)
 app.include_router(document_router)
+app.include_router(device_router)

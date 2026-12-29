@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from backend.config import DATABASE_URL
@@ -59,3 +59,63 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def ensure_schema_columns() -> None:
+    """Safely add newly introduced nullable columns on existing production tables."""
+    dialect = engine.dialect.name
+    inspector = inspect(engine)
+    existing_tables = set(inspector.get_table_names())
+
+    alter_specs = {
+        "employees": [
+            ("id_expiry_date", "DATE"),
+            ("branch_area", "VARCHAR"),
+            ("biometric_user_id", "VARCHAR"),
+            ("basic_salary", "NUMERIC(12, 2) DEFAULT 0"),
+            ("allowances", "NUMERIC(12, 2) DEFAULT 0"),
+            ("default_deductions", "NUMERIC(12, 2) DEFAULT 0"),
+            (
+                "reporting_manager_id",
+                "INTEGER REFERENCES employees(id) ON DELETE SET NULL"
+                if dialect != "sqlite"
+                else "INTEGER",
+            ),
+            (
+                "shift_id",
+                "INTEGER REFERENCES shifts(id) ON DELETE SET NULL"
+                if dialect != "sqlite"
+                else "INTEGER",
+            ),
+        ],
+        "attendance": [
+            (
+                "shift_id",
+                "INTEGER REFERENCES shifts(id) ON DELETE SET NULL"
+                if dialect != "sqlite"
+                else "INTEGER",
+            ),
+            (
+                "device_id",
+                "INTEGER REFERENCES biometric_devices(id) ON DELETE SET NULL"
+                if dialect != "sqlite"
+                else "INTEGER",
+            ),
+            ("worked_minutes", "INTEGER"),
+            ("late_minutes", "INTEGER DEFAULT 0"),
+            ("overtime_minutes", "INTEGER DEFAULT 0"),
+            ("source", "VARCHAR DEFAULT 'Manual'"),
+        ],
+    }
+
+    with engine.begin() as conn:
+        for table_name, column_defs in alter_specs.items():
+            if table_name not in existing_tables:
+                continue
+            existing_cols = {col["name"] for col in inspector.get_columns(table_name)}
+            for col_name, col_type in column_defs:
+                if col_name not in existing_cols:
+                    conn.execute(
+                        text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}")
+                    )
+

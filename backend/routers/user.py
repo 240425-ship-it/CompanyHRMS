@@ -297,7 +297,17 @@ def get_my_profile(
             "phone_no": employee.phone_no,
             "email_address": employee.email_address,
             "department_id": employee.department_id,
-            "department_name": employee.department_name
+            "department_name": employee.department_name,
+            "branch_area": employee.branch_area,
+            "id_expiry_date": employee.id_expiry_date,
+            "reporting_manager_name": employee.reporting_manager_name,
+            "shift_name": employee.shift_name,
+            "biometric_user_id": employee.biometric_user_id,
+            "basic_salary": float(employee.basic_salary or 0),
+            "allowances": float(employee.allowances or 0),
+            "default_deductions": float(employee.default_deductions or 0),
+            "local_address": employee.local_address,
+            "home_address": employee.home_address,
         }
     }
 

@@ -64,4 +64,24 @@ export const updateUserStatus = async (userId, isActive) => {
   return response.data
 }
 
+// Authenticated binary file download helper (Excel, CSV, etc.)
+export const downloadAuthorizedFile = async (url, fallbackFilename, params = {}) => {
+  const response = await api.get(url, {
+    params,
+    responseType: 'blob',
+  })
+  const disposition = response.headers['content-disposition'] || ''
+  const match = disposition.match(/filename="?([^"]+)"?/i)
+  const filename = match ? match[1] : fallbackFilename
+
+  const blobUrl = URL.createObjectURL(response.data)
+  const link = document.createElement('a')
+  link.href = blobUrl
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(blobUrl)
+}
+
 export default api

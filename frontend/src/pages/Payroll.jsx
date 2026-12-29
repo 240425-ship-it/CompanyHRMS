@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Plus, CheckCircle2, FileText, Pencil, Trash2, Printer } from 'lucide-react'
+import { Plus, CheckCircle2, FileText, Pencil, Trash2, Printer, Sparkles } from 'lucide-react'
 import AppShell from '../components/AppShell'
 import Modal from '../components/Modal'
 import StatusBadge from '../components/StatusBadge'
@@ -38,10 +38,18 @@ function Payroll() {
   const [statusFilter, setStatusFilter] = useState('all')
   const [monthFilter, setMonthFilter] = useState('all')
 
-  const [modalMode, setModalMode] = useState(null) // 'create' | 'edit' | null
+  const [modalMode, setModalMode] = useState(null) // 'create' | 'edit' | 'generate' | null
   const [editing, setEditing] = useState(null)
   const [payslip, setPayslip] = useState(null)
   const [form, setForm] = useState(getDefaultPayrollForm)
+  const [genForm, setGenForm] = useState(() => {
+    const now = new Date()
+    return {
+      pay_month: String(now.getMonth() + 1),
+      pay_year: String(now.getFullYear()),
+      branch_area: '',
+    }
+  })
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -113,13 +121,54 @@ function Payroll() {
 
   const openCreate = () => {
     const defaults = getDefaultPayrollForm()
+    const firstEmp = employees[0]
     setEditing(null)
     setForm({
       ...defaults,
-      employee_id: String(employees[0]?.id || 1),
+      employee_id: String(firstEmp?.id || 1),
+      basic_salary: String(firstEmp?.basic_salary ?? defaults.basic_salary),
+      allowances: String(firstEmp?.allowances ?? defaults.allowances),
+      deductions: String(firstEmp?.default_deductions ?? defaults.deductions),
     })
     setFormError('')
     setModalMode('create')
+  }
+
+  const handleSelectEmployeeForPayroll = (empIdStr) => {
+    const emp = employeeMap.get(Number(empIdStr))
+    if (emp && modalMode === 'create') {
+      setForm((prev) => ({
+        ...prev,
+        employee_id: empIdStr,
+        basic_salary: String(emp.basic_salary ?? 0),
+        allowances: String(emp.allowances ?? 0),
+        deductions: String(emp.default_deductions ?? 0),
+      }))
+    } else {
+      setForm((prev) => ({ ...prev, employee_id: empIdStr }))
+    }
+  }
+
+  const handleGenerateMonthly = async (e) => {
+    e.preventDefault()
+    setFormError('')
+    setSaving(true)
+    try {
+      const res = await api.post('/payroll/generate-monthly', {
+        pay_month: Number(genForm.pay_month),
+        pay_year: Number(genForm.pay_year),
+        branch_area: genForm.branch_area.trim() || null,
+      })
+      setFeedback(
+        `${res.data.message} (${res.data.skipped_existing} already existed, ${res.data.skipped_no_salary} had zero base salary.)`
+      )
+      await refreshPayroll()
+      setModalMode(null)
+    } catch (err) {
+      setFormError(err.response?.data?.detail || 'Unable to generate monthly payroll.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   const openEdit = (p) => {
@@ -238,14 +287,27 @@ function Payroll() {
             </select>
           </div>
 
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-teal-800"
-          >
-            <Plus size={16} />
-            Create payroll
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setFormError('')
+                setModalMode('generate')
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-700 bg-teal-50 px-3.5 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-100"
+            >
+              <Sparkles size={15} />
+              Generate monthly
+            </button>
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-teal-800"
+            >
+              <Plus size={16} />
+              Create payroll
+            </button>
+          </div>
         </div>
       }
     >
@@ -382,7 +444,7 @@ function Payroll() {
 
       {/* Create / Edit Payroll Modal */}
       <Modal
-        open={Boolean(modalMode)}
+        open={modalMode === 'create' || modalMode === 'edit'}
         onClose={() => setModalMode(null)}
         title={modalMode === 'create' ? 'Create payroll entry' : 'Edit payroll entry'}
       >
@@ -397,7 +459,7 @@ function Payroll() {
             <label className="mb-1 block text-xs font-medium text-slate-700">Employee *</label>
             <select
               value={form.employee_id}
-              onChange={(e) => setForm({ ...form, employee_id: e.target.value })}
+              onChange={(e) => handleSelectEmployeeForPayroll(e.target.value)}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-teal-600"
             >
               {employees.map((emp) => (
@@ -406,6 +468,11 @@ function Payroll() {
                 </option>
               ))}
             </select>
+            {modalMode === 'create' && (
+              <p className="mt-1 text-[11px] text-slate-500">
+                Salary figures auto-fill from the employee&apos;s profile defaults.
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -491,6 +558,79 @@ function Payroll() {
               className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
             >
               {saving ? 'Saving...' : 'Save payroll'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Generate Monthly Payroll Modal */}
+      <Modal
+        open={modalMode === 'generate'}
+        onClose={() => setModalMode(null)}
+        title="Generate monthly payroll"
+        subtitle="Automatically build pending payroll slips from employee salary profiles"
+        size="sm"
+      >
+        <form onSubmit={handleGenerateMonthly} className="space-y-4">
+          {formError && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+              {formError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Pay Month *</label>
+              <select
+                value={genForm.pay_month}
+                onChange={(e) => setGenForm({ ...genForm, pay_month: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-teal-600"
+              >
+                {MONTHS.map((m, idx) => (
+                  <option key={m} value={idx + 1}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">Pay Year *</label>
+              <input
+                type="number"
+                min="2000"
+                required
+                value={genForm.pay_year}
+                onChange={(e) => setGenForm({ ...genForm, pay_year: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700">Branch / Area Filter (Optional)</label>
+            <input
+              type="text"
+              value={genForm.branch_area}
+              onChange={(e) => setGenForm({ ...genForm, branch_area: e.target.value })}
+              placeholder="Leave blank for all employees"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setModalMode(null)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+            >
+              {saving ? 'Generating...' : 'Generate payroll'}
             </button>
           </div>
         </form>

@@ -13,6 +13,7 @@ const Employees = lazy(() => import('./pages/Employees'))
 const Departments = lazy(() => import('./pages/Departments'))
 const Payroll = lazy(() => import('./pages/Payroll'))
 const Attendance = lazy(() => import('./pages/Attendance'))
+const Devices = lazy(() => import('./pages/Devices'))
 const LeaveManagement = lazy(() => import('./pages/LeaveManagement'))
 const Recruitment = lazy(() => import('./pages/Recruitment'))
 const Training = lazy(() => import('./pages/Training'))
@@ -28,7 +29,8 @@ const ROUTE_META = {
   '/profile': ['My Profile', 'View your employee details, attendance summary, leaves, and payslips.'],
   '/employees': ['Employees', 'Manage company employee profiles, departments, and directory exports.'],
   '/departments': ['Departments', 'Manage company departments and staff distribution.'],
-  '/attendance': ['Attendance', 'Daily check-ins, attendance tracking, and employee logs.'],
+  '/attendance': ['Attendance', 'Daily check-ins, shifts, timetables, and exportable attendance reports.'],
+  '/devices': ['Biometric Devices', 'Register biometric terminals, punch attendance, and sync device logs.'],
   '/leaves': ['Leave Management', 'Submit, review, and approve employee leave requests.'],
   '/payroll': ['Payroll', 'Manage monthly salaries, disbursements, and employee payslips.'],
   '/users': ['Users & Roles', 'Manage system user accounts, roles, and access status.'],
@@ -142,6 +144,15 @@ function App() {
             element={
               <ProtectedRoute allowedRoles={ALL_ROLES}>
                 <Attendance />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/devices"
+            element={
+              <ProtectedRoute allowedRoles={ADMIN_HR}>
+                <Devices />
               </ProtectedRoute>
             }
           />

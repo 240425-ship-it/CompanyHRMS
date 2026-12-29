@@ -1,4 +1,3 @@
-
 from sqlalchemy import (
     Column,
     Integer,
@@ -8,6 +7,7 @@ from sqlalchemy import (
     ForeignKey,
     UniqueConstraint
 )
+from sqlalchemy.orm import relationship
 
 from backend.database.connection import Base
 
@@ -31,7 +31,28 @@ class Attendance(Base):
 
     check_out = Column(Time, nullable=True)
 
+    shift_id = Column(
+        Integer,
+        ForeignKey("shifts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    device_id = Column(
+        Integer,
+        ForeignKey("biometric_devices.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    worked_minutes = Column(Integer, nullable=True)
+    late_minutes = Column(Integer, nullable=True, default=0)
+    overtime_minutes = Column(Integer, nullable=True, default=0)
+    source = Column(String, nullable=True, default="Manual")
+
     remarks = Column(String, nullable=True)
+
+    employee = relationship("Employee")
+    shift = relationship("Shift")
+    device = relationship("BiometricDevice")
 
     __table_args__ = (
         UniqueConstraint(
