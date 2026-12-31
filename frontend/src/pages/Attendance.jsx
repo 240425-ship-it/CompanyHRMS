@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import AppShell from '../components/AppShell'
 import Modal from '../components/Modal'
+import MonthlyTimesheetView from '../components/MonthlyTimesheetView'
 import StatusBadge from '../components/StatusBadge'
 import api, { downloadAuthorizedFile } from '../services/api'
 import { getCurrentSessionUser } from '../utils/auth'
@@ -192,6 +193,7 @@ function Attendance({ initialTab = 'logs' }) {
   })
 
   // Reports tab state
+  const [reportView, setReportView] = useState('timesheet') // 'timesheet' | 'summary'
   const [reportFilters, setReportFilters] = useState({
     start_date: monthStartIso(),
     end_date: todayIso(),
@@ -1977,6 +1979,36 @@ function Attendance({ initialTab = 'logs' }) {
       {/* TAB: ATTENDANCE REPORTS & EXPORT */}
       {isAdminOrHr && activeTab === 'reports' && (
         <div className="space-y-5">
+          <div className="no-print flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => setReportView('timesheet')}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  reportView === 'timesheet' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Monthly Timesheet (1–31 Days PDF)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setReportView('summary')
+                  if (reportData === null && !reportLoading) loadDetailedReport()
+                }}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  reportView === 'summary' ? 'bg-white text-teal-800 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                All-Staff Summary Matrix
+              </button>
+            </div>
+          </div>
+
+          {reportView === 'timesheet' ? (
+            <MonthlyTimesheetView employees={employees} canPickEmployee />
+          ) : (
+            <div className="space-y-5">
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
               <div>
@@ -2183,6 +2215,8 @@ function Attendance({ initialTab = 'logs' }) {
               )}
             </div>
           </div>
+            </div>
+          )}
         </div>
       )}
 

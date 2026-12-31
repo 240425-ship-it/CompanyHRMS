@@ -1,3 +1,4 @@
+import calendar
 import csv
 import io
 from collections import defaultdict
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 from backend.database.connection import get_db
 from backend.models.attendance import Attendance
 from backend.models.department import Department
+from backend.models.device import BiometricPunchLog
 from backend.models.employee import Employee
 from backend.models.organization import Branch
 from backend.models.rule import AttendanceRule, Holiday
@@ -29,12 +31,20 @@ from backend.schemas.attendance import (
     HolidayCreate,
     HolidayResponse,
     ManualPunchRequest,
+    MonthlyTimesheetDayCell,
+    MonthlyTimesheetResponse,
+    MonthlyTimesheetTotals,
     ShiftCreate,
     ShiftResponse,
     TimetableCreate,
     TimetableResponse,
 )
-from backend.services.attendance_calc import evaluate_shift_metrics
+from backend.services.attendance_calc import (
+    check_holiday_weekend_leave,
+    evaluate_shift_metrics,
+    resolve_applicable_rule,
+    resolve_employee_shift,
+)
 
 
 router = APIRouter(
@@ -1101,6 +1111,347 @@ def export_attendance_report(
         stream,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="attendance_report.xlsx"'},
+    )
+
+
+def _minutes_to_hhmm(minutes: int | None, show_zero: bool = False) -> str | None:
+    if minutes is None:
+        return "0:00" if show_zero else None
+    if minutes <= 0 and not show_zero:
+        return None
+    hrs = minutes // 60
+    rem = minutes % 60
+    return f"{hrs}:{rem:02d}"
+
+
+STATUS_CODE_MAP = {
+    "Present": "P",
+    "Late": "LT",
+    "Missed Punch": "MP",
+    "Absent": "A",
+    "Half-Day": "HD",
+    "Half Day": "HD",
+    "Leave": "L",
+    "Weekend": "W",
+    "Holiday": "H",
+}
+
+
+def _build_monthly_timesheet_data(
+    employee_id: int,
+    month: int,
+    year: int,
+    username: str,
+    db: Session,
+) -> MonthlyTimesheetResponse:
+    employee = (
+        db.query(Employee)
+        .options(
+            joinedload(Employee.department),
+            joinedload(Employee.position),
+            joinedload(Employee.branch),
+            joinedload(Employee.shift).joinedload(Shift.timetable),
+        )
+        .filter(Employee.id == employee_id)
+        .first()
+    )
+    if employee is None:
+        raise HTTPException(status_code=404, detail="Employee not found.")
+
+    days_in_month = calendar.monthrange(year, month)[1]
+    period_start = date(year, month, 1)
+    period_end = date(year, month, days_in_month)
+    today = date.today()
+
+    att_rows = (
+        db.query(Attendance)
+        .filter(
+            Attendance.employee_id == employee_id,
+            Attendance.attendance_date >= period_start,
+            Attendance.attendance_date <= period_end,
+        )
+        .all()
+    )
+    att_by_date = {row.attendance_date: row for row in att_rows}
+
+    break_punches = (
+        db.query(BiometricPunchLog)
+        .filter(
+            BiometricPunchLog.employee_id == employee_id,
+            BiometricPunchLog.punch_time >= datetime.combine(period_start, datetime.min.time()),
+            BiometricPunchLog.punch_time <= datetime.combine(period_end, datetime.max.time()),
+            BiometricPunchLog.punch_state.in_(["Break Out", "Break In"]),
+        )
+        .order_by(BiometricPunchLog.punch_time.asc())
+        .all()
+    )
+    breaks_by_date: dict[date, dict[str, str]] = defaultdict(dict)
+    for bp in break_punches:
+        d_key = bp.punch_time.date()
+        hm = bp.punch_time.strftime("%H:%M")
+        if bp.punch_state == "Break Out" and "break_out" not in breaks_by_date[d_key]:
+            breaks_by_date[d_key]["break_out"] = hm
+        elif bp.punch_state == "Break In":
+            breaks_by_date[d_key]["break_in"] = hm
+
+    shift = resolve_employee_shift(employee, None, db)
+    rule = resolve_applicable_rule(employee, db)
+
+    days_cells: list[MonthlyTimesheetDayCell] = []
+    present_days = 0
+    day_off_days = 0
+    holiday_days = 0
+    absent_days = 0
+    leave_days = 0
+    late_days = 0
+    half_days = 0
+    missing_punches = 0
+    manual_punches = 0
+
+    total_worked_mins = 0
+    total_late_mins = 0
+    total_early_mins = 0
+    total_ot_mins = 0
+    any_locked = False
+
+    for day_num in range(1, days_in_month + 1):
+        cur_date = date(year, month, day_num)
+        weekday = cur_date.strftime("%a")
+        rec = att_by_date.get(cur_date)
+        br_info = breaks_by_date.get(cur_date, {})
+
+        if rec:
+            if rec.is_locked:
+                any_locked = True
+            code = STATUS_CODE_MAP.get(rec.status, rec.status[:2].upper())
+            label = rec.status
+            worked_min = rec.worked_minutes or 0
+            late_min = rec.late_minutes or 0
+            early_min = rec.early_out_minutes or 0
+            ot_min = rec.overtime_minutes or 0
+
+            if code in {"P", "LT", "MP", "HD"}:
+                present_days += 1
+            if code == "LT":
+                late_days += 1
+            elif code == "MP":
+                missing_punches += 1
+            elif code == "HD":
+                half_days += 1
+            elif code == "A":
+                absent_days += 1
+            elif code == "L":
+                leave_days += 1
+            elif code == "W":
+                day_off_days += 1
+            elif code == "H":
+                holiday_days += 1
+
+            if rec.is_manual_punch or rec.source == "Manual Punch":
+                manual_punches += 1
+
+            total_worked_mins += worked_min
+            total_late_mins += late_min
+            total_early_mins += early_min
+            total_ot_mins += ot_min
+
+            days_cells.append(
+                MonthlyTimesheetDayCell(
+                    day=day_num,
+                    date=cur_date,
+                    weekday=weekday,
+                    check_in=rec.check_in.strftime("%H:%M") if rec.check_in else None,
+                    break_out=br_info.get("break_out"),
+                    break_in=br_info.get("break_in"),
+                    check_out=rec.check_out.strftime("%H:%M") if rec.check_out else None,
+                    worked_hhmm=_minutes_to_hhmm(rec.worked_minutes),
+                    late_hhmm=_minutes_to_hhmm(rec.late_minutes),
+                    early_out_hhmm=_minutes_to_hhmm(rec.early_out_minutes),
+                    overtime_hhmm=_minutes_to_hhmm(rec.overtime_minutes),
+                    status_code=code,
+                    status_label=label,
+                    is_manual_punch=bool(rec.is_manual_punch or rec.source == "Manual Punch"),
+                    is_locked=bool(rec.is_locked),
+                )
+            )
+        else:
+            cal_status = check_holiday_weekend_leave(employee, cur_date, shift, rule, db)
+            code = ""
+            label = ""
+            if cal_status == "Holiday":
+                code, label = "H", "Holiday"
+                holiday_days += 1
+            elif cal_status == "Leave":
+                code, label = "L", "Leave"
+                leave_days += 1
+            elif cal_status == "Weekend":
+                code, label = "W", "Day off"
+                day_off_days += 1
+            elif cur_date < today:
+                # Past working day with no punch
+                code, label = "A", "Absent"
+                absent_days += 1
+
+            days_cells.append(
+                MonthlyTimesheetDayCell(
+                    day=day_num,
+                    date=cur_date,
+                    weekday=weekday,
+                    status_code=code,
+                    status_label=label,
+                )
+            )
+
+    if any_locked and len(att_rows) > 0:
+        month_status = "Month locked"
+    elif period_end < today:
+        month_status = "Month completed"
+    else:
+        month_status = "Month running"
+
+    tt = shift.timetable if shift else None
+    if shift and tt:
+        tt_label = f"{shift.shift_name} {tt.check_in_time.strftime('%H:%M')}-{tt.check_out_time.strftime('%H:%M')}, {tt.timetable_type} Timetable"
+    elif shift:
+        tt_label = shift.shift_name
+    else:
+        tt_label = "Standard Shift (09:00-18:00)"
+
+    return MonthlyTimesheetResponse(
+        document_ref=f"ATT-{year}{month:02d}-{employee.employee_id}",
+        month=month,
+        year=year,
+        month_label=f"{calendar.month_name[month]} {year} ({days_in_month} days)",
+        calendar_days=days_in_month,
+        period_start=period_start,
+        period_end=period_end,
+        month_status=month_status,
+        generated_at=datetime.now(),
+        generated_by=username,
+        employee_pk=employee.id,
+        employee_code=employee.employee_id,
+        employee_name=employee.name,
+        designation=employee.position_name,
+        department_name=employee.department_name,
+        branch_name=employee.branch_name,
+        national_id=employee.national_id,
+        timetable_label=tt_label,
+        days=days_cells,
+        totals=MonthlyTimesheetTotals(
+            present_days=present_days,
+            day_off_days=day_off_days,
+            holiday_days=holiday_days,
+            absent_days=absent_days,
+            leave_days=leave_days,
+            late_days=late_days,
+            half_days=half_days,
+            missing_punches=missing_punches,
+            manual_punches=manual_punches,
+            total_worked_hhmm=_minutes_to_hhmm(total_worked_mins, show_zero=True) or "0:00",
+            total_late_hhmm=_minutes_to_hhmm(total_late_mins, show_zero=True) or "0:00",
+            total_early_out_hhmm=_minutes_to_hhmm(total_early_mins, show_zero=True) or "0:00",
+            total_overtime_hhmm=_minutes_to_hhmm(total_ot_mins, show_zero=True) or "0:00",
+        ),
+    )
+
+
+@router.get("/reports/monthly-timesheet", response_model=MonthlyTimesheetResponse)
+def get_monthly_timesheet(
+    employee_id: int,
+    month: int = Query(..., ge=1, le=12),
+    year: int = Query(..., ge=2000, le=2100),
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ensure_self_or_hr(current_user, employee_id)
+    return _build_monthly_timesheet_data(
+        employee_id=employee_id,
+        month=month,
+        year=year,
+        username=current_user.username,
+        db=db,
+    )
+
+
+@router.get("/reports/monthly-timesheet/export")
+def export_monthly_timesheet_excel(
+    employee_id: int,
+    month: int = Query(..., ge=1, le=12),
+    year: int = Query(..., ge=2000, le=2100),
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ensure_self_or_hr(current_user, employee_id)
+    ts = _build_monthly_timesheet_data(
+        employee_id=employee_id,
+        month=month,
+        year=year,
+        username=current_user.username,
+        db=db,
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Monthly Timesheet"
+    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 1
+
+    ws.append(["Monthly Timesheet", ts.month_label, "", "Ref:", ts.document_ref, "Status:", ts.month_status])
+    ws.append([
+        "Employee:",
+        f"{ts.employee_name} ({ts.employee_code})",
+        "Designation:",
+        ts.designation or "—",
+        "Department:",
+        ts.department_name or "—",
+        "Branch:",
+        ts.branch_name or "—",
+    ])
+    ws.append(["National / ID No:", ts.national_id or "—", "Timetable:", ts.timetable_label or "—"])
+    ws.append([])
+
+    ws.append(["Date"] + [d.day for d in ts.days])
+    ws.append(["Day"] + [d.weekday for d in ts.days])
+    ws.append(["Check in"] + [f"{d.check_in}*" if (d.check_in and d.is_manual_punch) else (d.check_in or "-") for d in ts.days])
+    ws.append(["Break out"] + [d.break_out or "-" for d in ts.days])
+    ws.append(["Break in"] + [d.break_in or "-" for d in ts.days])
+    ws.append(["Check out"] + [d.check_out or "-" for d in ts.days])
+    ws.append(["Worked"] + [d.worked_hhmm or "-" for d in ts.days])
+    ws.append(["Late"] + [d.late_hhmm or "-" for d in ts.days])
+    ws.append(["Left early"] + [d.early_out_hhmm or "-" for d in ts.days])
+    ws.append(["Overtime"] + [d.overtime_hhmm or "-" for d in ts.days])
+    ws.append(["Status"] + [d.status_code or "-" for d in ts.days])
+    ws.append([])
+    ws.append([
+        "Present", ts.totals.present_days,
+        "Day off", ts.totals.day_off_days,
+        "Holiday", ts.totals.holiday_days,
+        "Absent", ts.totals.absent_days,
+        "Leave", ts.totals.leave_days,
+        "Late days", ts.totals.late_days,
+        "Missing punches", ts.totals.missing_punches,
+        "Manual punches", ts.totals.manual_punches,
+    ])
+    ws.append([
+        "Total worked", ts.totals.total_worked_hhmm,
+        "Total late", ts.totals.total_late_hhmm,
+        "Total left early", ts.totals.total_early_out_hhmm,
+        "Total overtime", ts.totals.total_overtime_hhmm,
+    ])
+
+    header_fill = PatternFill(start_color="0F766E", end_color="0F766E", fill_type="solid")
+    for cell in ws[5]:
+        cell.fill = header_fill
+        cell.font = Font(color="FFFFFF", bold=True)
+
+    stream = io.BytesIO()
+    wb.save(stream)
+    stream.seek(0)
+    return StreamingResponse(
+        stream,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="monthly_timesheet_{year}{month:02d}_{ts.employee_code}.xlsx"'},
     )
 
 

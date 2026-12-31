@@ -207,3 +207,60 @@ class AttendanceDetailedReportResponse(BaseModel):
     total_records: int
     summary_rows: list[AttendanceEmployeeSummaryRow]
     records: list[AttendanceResponse]
+
+
+class MonthlyTimesheetDayCell(BaseModel):
+    day: int
+    date: date
+    weekday: str
+    check_in: str | None = None
+    break_out: str | None = None
+    break_in: str | None = None
+    check_out: str | None = None
+    worked_hhmm: str | None = None
+    late_hhmm: str | None = None
+    early_out_hhmm: str | None = None
+    overtime_hhmm: str | None = None
+    status_code: str = ""  # P | LT | MP | A | HD | L | W | H | ''
+    status_label: str = ""
+    is_manual_punch: bool = False
+    is_locked: bool = False
+
+
+class MonthlyTimesheetTotals(BaseModel):
+    present_days: int = 0
+    day_off_days: int = 0
+    holiday_days: int = 0
+    absent_days: int = 0
+    leave_days: int = 0
+    late_days: int = 0
+    half_days: int = 0
+    missing_punches: int = 0
+    manual_punches: int = 0
+    total_worked_hhmm: str = "0:00"
+    total_late_hhmm: str = "0:00"
+    total_early_out_hhmm: str = "0:00"
+    total_overtime_hhmm: str = "0:00"
+
+
+class MonthlyTimesheetResponse(BaseModel):
+    document_ref: str
+    month: int
+    year: int
+    month_label: str
+    calendar_days: int
+    period_start: date
+    period_end: date
+    month_status: str
+    generated_at: datetime
+    generated_by: str
+    employee_pk: int
+    employee_code: str
+    employee_name: str
+    designation: str | None = None
+    department_name: str | None = None
+    branch_name: str | None = None
+    national_id: str | None = None
+    timetable_label: str | None = None
+    days: list[MonthlyTimesheetDayCell]
+    totals: MonthlyTimesheetTotals
