@@ -15,6 +15,7 @@ from backend.database.connection import get_db
 from backend.models.department import Department
 from backend.models.document import EmployeeDocument
 from backend.models.employee import Employee
+from backend.models.organization import Branch, Position
 from backend.models.shift import Shift
 from backend.routers.user import require_roles
 from backend.schemas.employee import (
@@ -52,10 +53,32 @@ HEADER_ALIASES = {
     "department": "department_name",
     "department_name": "department_name",
     "dept": "department_name",
+    "position": "position_name",
+    "designation": "position_name",
+    "job_title": "position_name",
+    "position_name": "position_name",
+    "position_designation": "position_name",
+    "designation_position": "position_name",
     "branch_area": "branch_area",
     "branch": "branch_area",
     "area": "branch_area",
     "location": "branch_area",
+    "employee_type": "employee_type",
+    "employment_type": "employee_type",
+    "joining_date": "joining_date",
+    "date_of_joining": "joining_date",
+    "join_date": "joining_date",
+    "gender": "gender",
+    "nationality": "nationality",
+    "date_of_birth": "date_of_birth",
+    "dob": "date_of_birth",
+    "birth_date": "date_of_birth",
+    "emergency_contact_name": "emergency_contact_name",
+    "emergency_contact": "emergency_contact_name",
+    "emergency_contact_relation": "emergency_contact_relation",
+    "emergency_relation": "emergency_contact_relation",
+    "emergency_contact_phone": "emergency_contact_phone",
+    "emergency_phone": "emergency_contact_phone",
     "national_id": "national_id",
     "id_number": "national_id",
     "iqama_id": "national_id",
@@ -95,13 +118,15 @@ HEADER_ALIASES = {
 def _employee_query(db: Session):
     return db.query(Employee).options(
         joinedload(Employee.department),
+        joinedload(Employee.position),
+        joinedload(Employee.branch),
         joinedload(Employee.reporting_manager),
         joinedload(Employee.shift),
     )
 
 
-def _normalize_employee_payload(employee_data: EmployeeCreate) -> dict:
-    """Trim required identifiers and convert blank optional strings to None."""
+def _normalize_employee_payload(employee_data: EmployeeCreate, db: Session) -> dict:
+    """Trim required identifiers, sync linked Position/Branch names, and normalize optional values."""
     payload = employee_data.model_dump()
     payload["employee_id"] = payload["employee_id"].strip()
     payload["name"] = payload["name"].strip()
@@ -114,12 +139,32 @@ def _normalize_employee_payload(employee_data: EmployeeCreate) -> dict:
         "local_address",
         "home_address",
         "branch_area",
+        "designation",
+        "employee_type",
+        "gender",
+        "nationality",
+        "emergency_contact_name",
+        "emergency_contact_relation",
+        "emergency_contact_phone",
         "biometric_user_id",
     )
     for field in optional_fields:
         if isinstance(payload.get(field), str):
             trimmed = payload[field].strip()
             payload[field] = trimmed if trimmed else None
+
+    if payload.get("position_id") is not None:
+        pos = db.query(Position).filter(Position.id == payload["position_id"]).first()
+        if pos is None:
+            raise HTTPException(status_code=404, detail="Position not found")
+        payload["designation"] = pos.position_name
+
+    if payload.get("branch_id") is not None:
+        br = db.query(Branch).filter(Branch.id == payload["branch_id"]).first()
+        if br is None:
+            raise HTTPException(status_code=404, detail="Branch / Area not found")
+        if not payload.get("branch_area"):
+            payload["branch_area"] = br.branch_name
 
     for numeric_field in ("basic_salary", "allowances", "default_deductions"):
         val = payload.get(numeric_field)
@@ -252,13 +297,12 @@ def _parse_float_amount(value, default: float = 0.0) -> float:
     return parsed
 
 
-# API 1: Create Employee
 @router.post("/", response_model=EmployeeResponse)
 def create_employee(
     employee: EmployeeCreate,
     db: Session = Depends(get_db),
 ):
-    payload = _normalize_employee_payload(employee)
+    payload = _normalize_employee_payload(employee, db)
     _validate_department(payload.get("department_id"), db)
     _validate_shift(payload.get("shift_id"), db)
     _validate_reporting_manager(payload.get("reporting_manager_id"), db)
@@ -278,10 +322,11 @@ def create_employee(
     )
 
 
-# API 2: Get All Employees with Optional Filtering and Pagination
 @router.get("/", response_model=list[EmployeeResponse])
 def get_employees(
     department_id: int | None = None,
+    position_id: int | None = None,
+    branch_id: int | None = None,
     branch_area: str | None = None,
     page: int = Query(1, ge=1),
     limit: int | None = Query(None, ge=1, le=5000),
@@ -292,7 +337,10 @@ def get_employees(
     if department_id is not None:
         _validate_department(department_id, db)
         query = query.filter(Employee.department_id == department_id)
-
+    if position_id is not None:
+        query = query.filter(Employee.position_id == position_id)
+    if branch_id is not None:
+        query = query.filter(Employee.branch_id == branch_id)
     if branch_area:
         query = query.filter(Employee.branch_area.ilike(f"%{branch_area.strip()}%"))
 
@@ -303,7 +351,6 @@ def get_employees(
     return query.all()
 
 
-# API 3: Search Employees
 @router.get("/search", response_model=list[EmployeeResponse])
 def search_employees(
     keyword: str = Query(..., min_length=1),
@@ -316,11 +363,11 @@ def search_employees(
         | (Employee.employee_id.ilike(search_term))
         | (Employee.email_address.ilike(search_term))
         | (Employee.branch_area.ilike(search_term))
+        | (Employee.designation.ilike(search_term))
         | (Employee.biometric_user_id.ilike(search_term))
     ).all()
 
 
-# API 4: Download Excel Import Template
 @router.get("/import/template")
 def download_import_template(db: Session = Depends(get_db)):
     wb = Workbook()
@@ -333,7 +380,13 @@ def download_import_template(db: Session = Depends(get_db)):
         "Work Email",
         "Phone Number",
         "Department",
+        "Position / Designation",
         "Branch / Area",
+        "Employee Type",
+        "Joining Date",
+        "Gender",
+        "Nationality",
+        "Date of Birth",
         "National ID",
         "ID Expiry Date",
         "Passport Number",
@@ -343,6 +396,9 @@ def download_import_template(db: Session = Depends(get_db)):
         "Basic Salary",
         "Allowances",
         "Default Deductions",
+        "Emergency Contact Name",
+        "Emergency Relation",
+        "Emergency Phone",
         "National Address",
         "Local Address",
         "Home Address",
@@ -351,7 +407,7 @@ def download_import_template(db: Session = Depends(get_db)):
 
     header_fill = PatternFill(start_color="0F766E", end_color="0F766E", fill_type="solid")
     header_font = Font(color="FFFFFF", bold=True)
-    for col_idx, cell in enumerate(ws[1], start=1):
+    for cell in ws[1]:
         cell.fill = header_fill
         cell.font = header_font
         cell.alignment = Alignment(horizontal="left", vertical="center")
@@ -363,7 +419,13 @@ def download_import_template(db: Session = Depends(get_db)):
         "aarav.sharma@company.com",
         "+91 9876543210",
         "Engineering",
+        "Software Engineer",
         "Head Office",
+        "Full-Time",
+        "2026-01-15",
+        "Male",
+        "Indian",
+        "1996-05-12",
         "ID-902184",
         "2028-12-31",
         "P4819201",
@@ -373,6 +435,9 @@ def download_import_template(db: Session = Depends(get_db)):
         45000,
         6000,
         2000,
+        "Priya Sharma",
+        "Spouse",
+        "+91 9811122233",
         "Sector 44, Gurugram",
         "Flat 12B, MG Road",
         "Jaipur, Rajasthan",
@@ -384,25 +449,33 @@ def download_import_template(db: Session = Depends(get_db)):
         ("Employee ID", "Required & unique (e.g., EMP-0101)"),
         ("Full Name", "Required"),
         ("Work Email", "Required & unique valid email address"),
-        ("Department", "Existing department name (or created automatically if enabled)"),
-        ("Branch / Area", "Optional branch/worksite area (e.g., Head Office, Plant A)"),
-        ("ID Expiry Date", "Optional date in YYYY-MM-DD format (automatically synced to Expiry Grid)"),
+        ("Department", "Existing department name (or auto-created if enabled)"),
+        ("Position / Designation", "Job title / designation (auto-created in Positions if missing)"),
+        ("Branch / Area", "Branch or worksite area (auto-created in Branch / Area if missing)"),
+        ("Employee Type", "Full-Time, Part-Time, Contract, Intern, or Probation"),
+        ("Joining Date / Date of Birth / ID Expiry Date", "YYYY-MM-DD format"),
         ("Reporting Manager ID", "Optional Employee ID of the manager (e.g., EMP-0001)"),
         ("Biometric PIN", "Optional device user PIN matching your ZKTeco / biometric terminal"),
-        ("Shift Name", "Optional shift name or shift code defined in Attendance > Shifts"),
+        ("Shift Name", "Optional shift name or shift code defined in Attendance > Shift"),
         ("Basic Salary / Allowances / Default Deductions", "Numeric values >= 0 used as defaults in Payroll"),
     ]
     for row in instructions:
         notes.append(list(row))
 
     depts = db.query(Department.department_name).order_by(Department.department_name.asc()).all()
+    positions = db.query(Position.position_name).order_by(Position.position_name.asc()).all()
+    branches = db.query(Branch.branch_name).order_by(Branch.branch_name.asc()).all()
     shifts = db.query(Shift.shift_name, Shift.shift_code).order_by(Shift.shift_name.asc()).all()
     if depts:
         notes.append(["", ""])
         notes.append(["Existing Departments", ", ".join(d[0] for d in depts)])
+    if positions:
+        notes.append(["Existing Positions", ", ".join(p[0] for p in positions)])
+    if branches:
+        notes.append(["Existing Branches", ", ".join(b[0] for b in branches)])
     if shifts:
         notes.append(["Existing Shifts", ", ".join(f"{name} ({code})" for name, code in shifts)])
-    notes.column_dimensions["A"].width = 36
+    notes.column_dimensions["A"].width = 38
     notes.column_dimensions["B"].width = 72
 
     stream = io.BytesIO()
@@ -415,16 +488,21 @@ def download_import_template(db: Session = Depends(get_db)):
     )
 
 
-# API 5: Export Employees Directory as Excel
 @router.get("/export/xlsx")
 def export_employees_excel(
     department_id: int | None = None,
+    position_id: int | None = None,
+    branch_id: int | None = None,
     branch_area: str | None = None,
     db: Session = Depends(get_db),
 ):
     query = _employee_query(db)
     if department_id is not None:
         query = query.filter(Employee.department_id == department_id)
+    if position_id is not None:
+        query = query.filter(Employee.position_id == position_id)
+    if branch_id is not None:
+        query = query.filter(Employee.branch_id == branch_id)
     if branch_area:
         query = query.filter(Employee.branch_area.ilike(f"%{branch_area.strip()}%"))
     employees = query.order_by(Employee.employee_id.asc()).all()
@@ -438,7 +516,13 @@ def export_employees_excel(
         "Work Email",
         "Phone Number",
         "Department",
+        "Designation / Position",
         "Branch / Area",
+        "Employee Type",
+        "Joining Date",
+        "Gender",
+        "Nationality",
+        "Date of Birth",
         "Reporting Manager",
         "Shift",
         "Biometric PIN",
@@ -448,6 +532,9 @@ def export_employees_excel(
         "Basic Salary",
         "Allowances",
         "Default Deductions",
+        "Emergency Contact",
+        "Emergency Relation",
+        "Emergency Phone",
         "Local Address",
         "Home Address",
     ]
@@ -464,7 +551,13 @@ def export_employees_excel(
             emp.email_address,
             emp.phone_no or "",
             emp.department_name or "",
-            emp.branch_area or "",
+            emp.position_name or "",
+            emp.branch_name or "",
+            emp.employee_type or "",
+            emp.joining_date.isoformat() if emp.joining_date else "",
+            emp.gender or "",
+            emp.nationality or "",
+            emp.date_of_birth.isoformat() if emp.date_of_birth else "",
             f"{emp.reporting_manager_name} ({emp.reporting_manager_code})" if emp.reporting_manager_name else "",
             emp.shift_name or "",
             emp.biometric_user_id or "",
@@ -474,6 +567,9 @@ def export_employees_excel(
             float(emp.basic_salary or 0),
             float(emp.allowances or 0),
             float(emp.default_deductions or 0),
+            emp.emergency_contact_name or "",
+            emp.emergency_contact_relation or "",
+            emp.emergency_contact_phone or "",
             emp.local_address or "",
             emp.home_address or "",
         ])
@@ -488,7 +584,6 @@ def export_employees_excel(
     )
 
 
-# API 6: Bulk Import Employees via Excel (.xlsx / .csv)
 @router.post("/import", response_model=EmployeeBulkImportResult)
 async def bulk_import_employees(
     file: UploadFile = File(...),
@@ -541,9 +636,9 @@ async def bulk_import_employees(
     if not raw_rows:
         raise HTTPException(status_code=400, detail="No employee data rows found in file.")
 
-    dept_by_name = {
-        d.department_name.strip().lower(): d for d in db.query(Department).all()
-    }
+    dept_by_name = {d.department_name.strip().lower(): d for d in db.query(Department).all()}
+    pos_by_name = {p.position_name.strip().lower(): p for p in db.query(Position).all()}
+    branch_by_name = {b.branch_name.strip().lower(): b for b in db.query(Branch).all()}
     shift_by_key = {}
     for sh in db.query(Shift).all():
         shift_by_key[sh.shift_name.strip().lower()] = sh
@@ -553,7 +648,7 @@ async def bulk_import_employees(
     updated_count = 0
     skipped_count = 0
     errors: list[BulkImportRowError] = []
-    pending_manager_links: list[tuple[int, str, int, str]] = []  # (row_num, emp_code, emp_pk, manager_ref)
+    pending_manager_links: list[tuple[int, str, int, str]] = []
 
     for row_num, row in raw_rows:
         emp_code = str(row.get("employee_id") or "").strip()
@@ -584,6 +679,8 @@ async def bulk_import_employees(
 
         try:
             id_expiry = _parse_excel_date(row.get("id_expiry_date"))
+            joining_date = _parse_excel_date(row.get("joining_date"))
+            date_of_birth = _parse_excel_date(row.get("date_of_birth"))
             basic_salary = _parse_float_amount(row.get("basic_salary"), 0.0)
             allowances = _parse_float_amount(row.get("allowances"), 0.0)
             default_deductions = _parse_float_amount(row.get("default_deductions"), 0.0)
@@ -623,6 +720,46 @@ async def bulk_import_employees(
                 continue
             dept_id = dept_obj.id
 
+        position_id = None
+        pos_raw = str(row.get("position_name") or "").strip()
+        if pos_raw:
+            pos_obj = pos_by_name.get(pos_raw.lower())
+            if pos_obj is None and create_missing_departments:
+                short_code = re.sub(r"[^A-Z0-9]", "", pos_raw.upper())[:6] or "POS"
+                pos_code = f"{short_code}-{len(pos_by_name) + 1}"
+                while db.query(Position).filter(Position.position_id == pos_code).first():
+                    pos_code = f"{short_code}-{len(pos_by_name) + 10}"
+                pos_obj = Position(
+                    position_id=pos_code,
+                    position_name=pos_raw,
+                    description="Auto-created during Excel employee import",
+                )
+                db.add(pos_obj)
+                db.flush()
+                pos_by_name[pos_raw.lower()] = pos_obj
+            if pos_obj:
+                position_id = pos_obj.id
+
+        branch_id = None
+        branch_raw = str(row.get("branch_area") or "").strip()
+        if branch_raw:
+            br_obj = branch_by_name.get(branch_raw.lower())
+            if br_obj is None and create_missing_departments:
+                short_code = re.sub(r"[^A-Z0-9]", "", branch_raw.upper())[:6] or "BR"
+                br_code = f"{short_code}-{len(branch_by_name) + 1}"
+                while db.query(Branch).filter(Branch.branch_code == br_code).first():
+                    br_code = f"{short_code}-{len(branch_by_name) + 10}"
+                br_obj = Branch(
+                    branch_code=br_code,
+                    branch_name=branch_raw,
+                    description="Auto-created during Excel employee import",
+                )
+                db.add(br_obj)
+                db.flush()
+                branch_by_name[branch_raw.lower()] = br_obj
+            if br_obj:
+                branch_id = br_obj.id
+
         shift_id = None
         shift_raw = str(row.get("shift_name") or "").strip()
         if shift_raw:
@@ -633,7 +770,7 @@ async def bulk_import_employees(
                     BulkImportRowError(
                         row=row_num,
                         employee_id=emp_code,
-                        reason=f"Shift '{shift_raw}' not found. Create it in Attendance > Shifts first.",
+                        reason=f"Shift '{shift_raw}' not found. Create it in Attendance > Shift first.",
                     )
                 )
                 continue
@@ -654,7 +791,18 @@ async def bulk_import_employees(
             "passport_number": _clean_opt(row.get("passport_number")),
             "local_address": _clean_opt(row.get("local_address")),
             "home_address": _clean_opt(row.get("home_address")),
-            "branch_area": _clean_opt(row.get("branch_area")),
+            "branch_area": branch_raw or None,
+            "branch_id": branch_id,
+            "position_id": position_id,
+            "designation": pos_raw or None,
+            "employee_type": _clean_opt(row.get("employee_type")) or "Full-Time",
+            "joining_date": joining_date,
+            "gender": _clean_opt(row.get("gender")),
+            "nationality": _clean_opt(row.get("nationality")),
+            "date_of_birth": date_of_birth,
+            "emergency_contact_name": _clean_opt(row.get("emergency_contact_name")),
+            "emergency_contact_relation": _clean_opt(row.get("emergency_contact_relation")),
+            "emergency_contact_phone": _clean_opt(row.get("emergency_contact_phone")),
             "biometric_user_id": _clean_opt(row.get("biometric_user_id")),
             "basic_salary": Decimal(str(basic_salary)),
             "allowances": Decimal(str(allowances)),
@@ -706,7 +854,6 @@ async def bulk_import_employees(
         if manager_ref:
             pending_manager_links.append((row_num, emp_code, target_emp.id, manager_ref))
 
-    # Second pass: resolve reporting managers so ordering in the Excel file does not matter
     all_emps = db.query(Employee).all()
     emp_by_code = {e.employee_id.strip().lower(): e for e in all_emps}
     emp_by_name = {e.name.strip().lower(): e for e in all_emps}
@@ -738,7 +885,6 @@ async def bulk_import_employees(
     )
 
 
-# API 7: Get Employee by ID
 @router.get("/{employee_id}", response_model=EmployeeResponse)
 def get_employee(
     employee_id: int,
@@ -752,7 +898,6 @@ def get_employee(
     return employee
 
 
-# API 8: Update Employee
 @router.put("/{employee_id}", response_model=EmployeeResponse)
 def update_employee(
     employee_id: int,
@@ -764,7 +909,7 @@ def update_employee(
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
 
-    payload = _normalize_employee_payload(employee_data)
+    payload = _normalize_employee_payload(employee_data, db)
     _validate_department(payload.get("department_id"), db)
     _validate_shift(payload.get("shift_id"), db)
     _validate_reporting_manager(payload.get("reporting_manager_id"), db, self_id=employee_id)
@@ -780,7 +925,6 @@ def update_employee(
     return _employee_query(db).filter(Employee.id == employee_id).first()
 
 
-# API 9: Delete Employee
 @router.delete("/{employee_id}")
 def delete_employee(
     employee_id: int,

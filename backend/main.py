@@ -17,6 +17,7 @@ from backend.database.connection import Base, engine, ensure_schema_columns
 
 from backend.models.employee import Employee
 from backend.models.department import Department
+from backend.models.organization import Position, Branch
 from backend.models.payroll import Payroll
 from backend.models.leave import Leave
 from backend.models.attendance import Attendance
@@ -26,10 +27,13 @@ from backend.models.training import Training
 from backend.models.user import User
 from backend.models.document import EmployeeDocument
 from backend.models.shift import Timetable, Shift
+from backend.models.rule import AttendanceRule, Holiday
 from backend.models.device import BiometricDevice, BiometricPunchLog
 
 from backend.routers.employee import router as employee_router
 from backend.routers.department import router as department_router
+from backend.routers.position import router as position_router
+from backend.routers.branch import router as branch_router
 from backend.routers.payroll import router as payroll_router
 from backend.routers.leave import router as leave_router
 from backend.routers.attendance import router as attendance_router
@@ -119,6 +123,8 @@ def health_check():
 
 app.include_router(employee_router)
 app.include_router(department_router)
+app.include_router(position_router)
+app.include_router(branch_router)
 app.include_router(payroll_router)
 app.include_router(leave_router)
 app.include_router(attendance_router)

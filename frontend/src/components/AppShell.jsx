@@ -1,10 +1,9 @@
 import { useState } from 'react'
-import { Link, NavLink, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard,
   UserRound,
   Users,
-  Building2,
   CalendarCheck,
   CalendarDays,
   Wallet,
@@ -17,20 +16,10 @@ import {
   Menu,
   X,
   LogOut,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react'
 import { clearSession, getCurrentSessionUser } from '../utils/auth'
-
-const coreMenuItems = [
-  { name: 'Dashboard', icon: LayoutDashboard, path: '/', roles: ['Admin', 'HR', 'Employee'] },
-  { name: 'My Profile', icon: UserRound, path: '/profile', roles: ['Admin', 'HR', 'Employee'] },
-  { name: 'Employees', icon: Users, path: '/employees', roles: ['Admin', 'HR'] },
-  { name: 'Departments', icon: Building2, path: '/departments', roles: ['Admin', 'HR'] },
-  { name: 'Attendance', icon: CalendarCheck, path: '/attendance', roles: ['Admin', 'HR', 'Employee'] },
-  { name: 'Biometric Devices', icon: Fingerprint, path: '/devices', roles: ['Admin', 'HR'] },
-  { name: 'Leave Management', icon: CalendarDays, path: '/leaves', roles: ['Admin', 'HR', 'Employee'] },
-  { name: 'Payroll', icon: Wallet, path: '/payroll', roles: ['Admin', 'HR'] },
-  { name: 'Users & Roles', icon: ShieldCheck, path: '/users', roles: ['Admin', 'HR'] },
-]
 
 const secondaryMenuItems = [
   { name: 'Recruitment', icon: BriefcaseBusiness, path: '/recruitments', roles: ['Admin', 'HR'] },
@@ -40,12 +29,70 @@ const secondaryMenuItems = [
 
 function AppShell({ title, subtitle, actions, children }) {
   const navigate = useNavigate()
+  const { pathname } = useLocation()
   const sessionUser = getCurrentSessionUser()
   const role = sessionUser?.role || 'Employee'
   const username = sessionUser?.username || role
+  const isAdminOrHr = ['Admin', 'HR'].includes(role)
 
   const [mobileOpen, setMobileOpen] = useState(false)
   const [quickSearch, setQuickSearch] = useState('')
+
+  const employeePaths = ['/employees', '/departments', '/positions', '/branches']
+  const attendancePaths = [
+    '/attendance',
+    '/attendance/timetables',
+    '/attendance/shifts',
+    '/attendance/assign-schedule',
+    '/attendance/manual-punch',
+    '/attendance/rules',
+  ]
+
+  const [openMenus, setOpenMenus] = useState(() => ({
+    employee: employeePaths.some((p) => pathname.startsWith(p)),
+    attendance: attendancePaths.some((p) => pathname.startsWith(p)),
+  }))
+
+  const toggleMenu = (key) => {
+    setOpenMenus((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  const coreMenuItems = [
+    { name: 'Dashboard', icon: LayoutDashboard, path: '/', roles: ['Admin', 'HR', 'Employee'] },
+    { name: 'My Profile', icon: UserRound, path: '/profile', roles: ['Admin', 'HR', 'Employee'] },
+    {
+      name: 'Employee',
+      key: 'employee',
+      icon: Users,
+      roles: ['Admin', 'HR'],
+      children: [
+        { name: 'Employees', path: '/employees' },
+        { name: 'Departments', path: '/departments' },
+        { name: 'Positions', path: '/positions' },
+        { name: 'Branch / Area', path: '/branches' },
+      ],
+    },
+    isAdminOrHr
+      ? {
+          name: 'Attendance',
+          key: 'attendance',
+          icon: CalendarCheck,
+          roles: ['Admin', 'HR'],
+          children: [
+            { name: 'Daily Logs & Reports', path: '/attendance', exact: true },
+            { name: 'Timetables', path: '/attendance/timetables' },
+            { name: 'Shift', path: '/attendance/shifts' },
+            { name: 'Assign Schedule', path: '/attendance/assign-schedule' },
+            { name: 'Manual Punch', path: '/attendance/manual-punch' },
+            { name: 'Attendance Rules', path: '/attendance/rules' },
+          ],
+        }
+      : { name: 'Attendance', icon: CalendarCheck, path: '/attendance', roles: ['Employee'] },
+    { name: 'Biometric Devices', icon: Fingerprint, path: '/devices', roles: ['Admin', 'HR'] },
+    { name: 'Leave Management', icon: CalendarDays, path: '/leaves', roles: ['Admin', 'HR', 'Employee'] },
+    { name: 'Payroll', icon: Wallet, path: '/payroll', roles: ['Admin', 'HR'] },
+    { name: 'Users & Roles', icon: ShieldCheck, path: '/users', roles: ['Admin', 'HR'] },
+  ]
 
   const visibleCore = coreMenuItems.filter((item) => item.roles.includes(role))
   const visibleSecondary = secondaryMenuItems.filter((item) => item.roles.includes(role))
@@ -59,7 +106,7 @@ function AppShell({ title, subtitle, actions, children }) {
     e.preventDefault()
     const query = quickSearch.trim()
     if (!query) return
-    if (['Admin', 'HR'].includes(role)) {
+    if (isAdminOrHr) {
       navigate(`/employees?q=${encodeURIComponent(query)}`)
     }
   }
@@ -98,6 +145,56 @@ function AppShell({ title, subtitle, actions, children }) {
           <div className="space-y-1">
             {visibleCore.map((item) => {
               const Icon = item.icon
+              if (item.children) {
+                const isGroupActive = item.children.some((c) => pathname === c.path)
+                const isOpen = openMenus[item.key] || isGroupActive
+                return (
+                  <div key={item.key}>
+                    <button
+                      type="button"
+                      onClick={() => toggleMenu(item.key)}
+                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition ${
+                        isGroupActive
+                          ? 'bg-slate-800 text-white'
+                          : 'text-slate-200 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      <span className="flex items-center gap-3">
+                        <Icon size={18} aria-hidden="true" />
+                        <span>{item.name}</span>
+                      </span>
+                      {isOpen ? (
+                        <ChevronDown size={15} className="text-slate-400" aria-hidden="true" />
+                      ) : (
+                        <ChevronRight size={15} className="text-slate-400" aria-hidden="true" />
+                      )}
+                    </button>
+
+                    {isOpen && (
+                      <div className="mt-1 ml-4 space-y-0.5 border-l border-slate-700/80 pl-3">
+                        {item.children.map((sub) => (
+                          <NavLink
+                            key={sub.path}
+                            to={sub.path}
+                            end={sub.exact}
+                            onClick={onNavigate}
+                            className={({ isActive }) =>
+                              `block rounded-md px-2.5 py-2 text-xs font-medium transition ${
+                                isActive
+                                  ? 'bg-teal-700 text-white'
+                                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                              }`
+                            }
+                          >
+                            {sub.name}
+                          </NavLink>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )
+              }
+
               return (
                 <NavLink
                   key={item.path}
@@ -203,7 +300,7 @@ function AppShell({ title, subtitle, actions, children }) {
             </div>
 
             <div className="flex items-center gap-2.5 sm:gap-3">
-              {['Admin', 'HR'].includes(role) && (
+              {isAdminOrHr && (
                 <form
                   onSubmit={handleQuickSearch}
                   className="hidden md:flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 focus-within:border-teal-700 focus-within:bg-white"

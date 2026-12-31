@@ -1,3 +1,4 @@
+from datetime import time
 from sqlalchemy import Boolean, Column, ForeignKey, Integer, Numeric, String, Time
 from sqlalchemy.orm import relationship
 
@@ -11,9 +12,11 @@ class Timetable(Base):
 
     code = Column(String, unique=True, nullable=False)
     name = Column(String, unique=True, nullable=False)
+    timetable_type = Column(String, nullable=False, default="Normal")  # Normal | Flexible
 
     check_in_time = Column(Time, nullable=False)
     check_out_time = Column(Time, nullable=False)
+    rollover_cutoff_time = Column(Time, nullable=False, default=time(4, 0))
 
     grace_late_minutes = Column(Integer, nullable=False, default=15)
     early_leave_minutes = Column(Integer, nullable=False, default=15)
@@ -52,10 +55,13 @@ class Shift(Base):
         return self.timetable.name if self.timetable else None
 
     @property
+    def timetable_type(self):
+        return self.timetable.timetable_type if self.timetable else "Normal"
+
+    @property
     def check_in_time(self):
         return self.timetable.check_in_time if self.timetable else None
 
     @property
     def check_out_time(self):
         return self.timetable.check_out_time if self.timetable else None
-

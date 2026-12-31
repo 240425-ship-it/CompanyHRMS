@@ -1,7 +1,7 @@
 import csv
 import io
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -13,14 +13,22 @@ from backend.database.connection import get_db
 from backend.models.attendance import Attendance
 from backend.models.department import Department
 from backend.models.employee import Employee
+from backend.models.organization import Branch
+from backend.models.rule import AttendanceRule, Holiday
 from backend.models.shift import Shift, Timetable
 from backend.routers.user import ensure_self_or_hr, get_current_user, require_roles
 from backend.schemas.attendance import (
     AttendanceCreate,
     AttendanceDetailedReportResponse,
     AttendanceEmployeeSummaryRow,
+    AttendanceLockRequest,
     AttendanceResponse,
+    AttendanceRuleCreate,
+    AttendanceRuleResponse,
     BulkShiftAssignRequest,
+    HolidayCreate,
+    HolidayResponse,
+    ManualPunchRequest,
     ShiftCreate,
     ShiftResponse,
     TimetableCreate,
@@ -33,6 +41,13 @@ router = APIRouter(
     prefix="/attendance",
     tags=["Attendance"],
 )
+
+PRIORITY_RANK_MAP = {
+    "Employee": 1,
+    "Branch": 2,
+    "Department": 3,
+    "Default": 4,
+}
 
 
 def _serialize_attendance(rec: Attendance) -> dict:
@@ -49,13 +64,19 @@ def _serialize_attendance(rec: Attendance) -> dict:
         "device_id": rec.device_id,
         "worked_minutes": rec.worked_minutes,
         "late_minutes": rec.late_minutes or 0,
+        "early_out_minutes": rec.early_out_minutes or 0,
         "overtime_minutes": rec.overtime_minutes or 0,
-        "source": rec.source or "Manual",
+        "source": rec.source or ("Manual Punch" if rec.is_manual_punch else "Manual"),
+        "is_missed_punch": bool(rec.is_missed_punch),
+        "is_manual_punch": bool(rec.is_manual_punch),
+        "is_locked": bool(rec.is_locked),
+        "locked_at": rec.locked_at,
+        "rule_snapshot_json": rec.rule_snapshot_json,
         "remarks": rec.remarks,
         "employee_code": emp.employee_id if emp else None,
         "employee_name": emp.name if emp else None,
         "department_name": emp.department_name if emp else None,
-        "branch_area": emp.branch_area if emp else None,
+        "branch_area": emp.branch_name if emp else None,
         "shift_name": shift.shift_name if shift else (emp.shift_name if emp else None),
     }
 
@@ -63,13 +84,14 @@ def _serialize_attendance(rec: Attendance) -> dict:
 def _attendance_query(db: Session):
     return db.query(Attendance).options(
         joinedload(Attendance.employee).joinedload(Employee.department),
+        joinedload(Attendance.employee).joinedload(Employee.branch),
         joinedload(Attendance.employee).joinedload(Employee.shift),
         joinedload(Attendance.shift),
     )
 
 
 # ---------------------------------------------------------------------------
-# Timetables Management
+# Timetables Management (Normal & Flexible)
 # ---------------------------------------------------------------------------
 @router.get("/timetables", response_model=list[TimetableResponse])
 def list_timetables(
@@ -101,6 +123,7 @@ def create_timetable(
             **data.model_dump(),
             "code": code,
             "name": name,
+            "timetable_type": data.timetable_type if data.timetable_type in {"Normal", "Flexible"} else "Normal",
             "description": data.description.strip() if data.description else None,
         }
     )
@@ -144,6 +167,7 @@ def update_timetable(
         setattr(tt, k, v)
     tt.code = code
     tt.name = name
+    tt.timetable_type = data.timetable_type if data.timetable_type in {"Normal", "Flexible"} else "Normal"
     tt.description = data.description.strip() if data.description else None
     db.commit()
     db.refresh(tt)
@@ -184,6 +208,7 @@ def _serialize_shift(shift: Shift, employee_count: int) -> dict:
         "is_default": shift.is_default,
         "description": shift.description,
         "timetable_name": shift.timetable_name,
+        "timetable_type": shift.timetable_type,
         "check_in_time": shift.check_in_time,
         "check_out_time": shift.check_out_time,
         "employee_count": employee_count,
@@ -318,6 +343,443 @@ def bulk_assign_shift(
 
 
 # ---------------------------------------------------------------------------
+# Attendance Rules & Holidays (Priority: Employee > Branch > Department > Default)
+# ---------------------------------------------------------------------------
+def _serialize_rule(rule: AttendanceRule) -> dict:
+    return {
+        "id": rule.id,
+        "rule_name": rule.rule_name,
+        "scope_type": rule.scope_type,
+        "employee_id": rule.employee_id,
+        "branch_id": rule.branch_id,
+        "department_id": rule.department_id,
+        "shift_id": rule.shift_id,
+        "shift_start_time": rule.shift_start_time,
+        "shift_end_time": rule.shift_end_time,
+        "rollover_cutoff_time": rule.rollover_cutoff_time,
+        "grace_late_minutes": rule.grace_late_minutes,
+        "grace_early_out_minutes": rule.grace_early_out_minutes,
+        "full_day_min_hours": float(rule.full_day_min_hours),
+        "half_day_min_hours": float(rule.half_day_min_hours),
+        "auto_break_minutes": rule.auto_break_minutes,
+        "auto_break_after_hours": float(rule.auto_break_after_hours),
+        "overtime_threshold_minutes": rule.overtime_threshold_minutes,
+        "late_penalty_enabled": rule.late_penalty_enabled,
+        "late_penalty_grace_count": rule.late_penalty_grace_count,
+        "late_penalty_type": rule.late_penalty_type,
+        "late_penalty_value": float(rule.late_penalty_value),
+        "flag_missing_punch": rule.flag_missing_punch,
+        "weekend_days": rule.weekend_days,
+        "is_active": rule.is_active,
+        "notes": rule.notes,
+        "employee_name": rule.employee.name if rule.employee else None,
+        "branch_name": rule.branch.branch_name if rule.branch else None,
+        "department_name": rule.department.department_name if rule.department else None,
+        "shift_name": rule.shift.shift_name if rule.shift else None,
+        "priority_rank": PRIORITY_RANK_MAP.get(rule.scope_type, 4),
+    }
+
+
+def _validate_rule_scope(data: AttendanceRuleCreate, db: Session) -> dict:
+    payload = data.model_dump()
+    scope = payload["scope_type"]
+    if scope not in PRIORITY_RANK_MAP:
+        raise HTTPException(status_code=400, detail="scope_type must be Employee, Branch, Department, or Default.")
+
+    if scope == "Employee":
+        if not payload.get("employee_id"):
+            raise HTTPException(status_code=400, detail="Select an employee for an Employee-level rule.")
+        if db.query(Employee).filter(Employee.id == payload["employee_id"]).first() is None:
+            raise HTTPException(status_code=404, detail="Target employee not found.")
+        payload["branch_id"] = None
+        payload["department_id"] = None
+    elif scope == "Branch":
+        if not payload.get("branch_id"):
+            raise HTTPException(status_code=400, detail="Select a branch/area for a Branch-level rule.")
+        if db.query(Branch).filter(Branch.id == payload["branch_id"]).first() is None:
+            raise HTTPException(status_code=404, detail="Target branch not found.")
+        payload["employee_id"] = None
+        payload["department_id"] = None
+    elif scope == "Department":
+        if not payload.get("department_id"):
+            raise HTTPException(status_code=400, detail="Select a department for a Department-level rule.")
+        if db.query(Department).filter(Department.id == payload["department_id"]).first() is None:
+            raise HTTPException(status_code=404, detail="Target department not found.")
+        payload["employee_id"] = None
+        payload["branch_id"] = None
+    else:
+        payload["employee_id"] = None
+        payload["branch_id"] = None
+        payload["department_id"] = None
+
+    if payload.get("half_day_min_hours", 4) > payload.get("full_day_min_hours", 7.5):
+        raise HTTPException(status_code=400, detail="Half-day minimum hours cannot exceed full-day minimum hours.")
+
+    payload["rule_name"] = payload["rule_name"].strip()
+    if payload.get("notes"):
+        payload["notes"] = payload["notes"].strip() or None
+    return payload
+
+
+@router.get("/rules", response_model=list[AttendanceRuleResponse])
+def list_attendance_rules(
+    current_user=Depends(require_roles("Admin", "HR")),
+    db: Session = Depends(get_db),
+):
+    rules = (
+        db.query(AttendanceRule)
+        .options(
+            joinedload(AttendanceRule.employee),
+            joinedload(AttendanceRule.branch),
+            joinedload(AttendanceRule.department),
+            joinedload(AttendanceRule.shift),
+        )
+        .order_by(AttendanceRule.id.desc())
+        .all()
+    )
+    serialized = [_serialize_rule(r) for r in rules]
+    serialized.sort(key=lambda item: (item["priority_rank"], -item["id"]))
+    return serialized
+
+
+@router.post("/rules", response_model=AttendanceRuleResponse)
+def create_attendance_rule(
+    data: AttendanceRuleCreate,
+    current_user=Depends(require_roles("Admin", "HR")),
+    db: Session = Depends(get_db),
+):
+    payload = _validate_rule_scope(data, db)
+    rule = AttendanceRule(**payload)
+    db.add(rule)
+    db.commit()
+
+    loaded = (
+        db.query(AttendanceRule)
+        .options(
+            joinedload(AttendanceRule.employee),
+            joinedload(AttendanceRule.branch),
+            joinedload(AttendanceRule.department),
+            joinedload(AttendanceRule.shift),
+        )
+        .filter(AttendanceRule.id == rule.id)
+        .first()
+    )
+    return _serialize_rule(loaded)
+
+
+@router.put("/rules/{rule_id}", response_model=AttendanceRuleResponse)
+def update_attendance_rule(
+    rule_id: int,
+    data: AttendanceRuleCreate,
+    current_user=Depends(require_roles("Admin", "HR")),
+    db: Session = Depends(get_db),
+):
+    rule = db.query(AttendanceRule).filter(AttendanceRule.id == rule_id).first()
+    if rule is None:
+        raise HTTPException(status_code=404, detail="Attendance rule not found.")
+
+    payload = _validate_rule_scope(data, db)
+    for k, v in payload.items():
+        setattr(rule, k, v)
+    db.commit()
+
+    loaded = (
+        db.query(AttendanceRule)
+        .options(
+            joinedload(AttendanceRule.employee),
+            joinedload(AttendanceRule.branch),
+            joinedload(AttendanceRule.department),
+            joinedload(AttendanceRule.shift),
+        )
+        .filter(AttendanceRule.id == rule_id)
+        .first()
+    )
+    return _serialize_rule(loaded)
+
+
+@router.delete("/rules/{rule_id}")
+def delete_attendance_rule(
+    rule_id: int,
+    current_user=Depends(require_roles("Admin", "HR")),
+    db: Session = Depends(get_db),
+):
+    rule = db.query(AttendanceRule).filter(AttendanceRule.id == rule_id).first()
+    if rule is None:
+        raise HTTPException(status_code=404, detail="Attendance rule not found.")
+    db.delete(rule)
+    db.commit()
+    return {"message": "Attendance rule deleted successfully"}
+
+
+# Holidays CRUD
+@router.get("/holidays", response_model=list[HolidayResponse])
+def list_holidays(
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(Holiday).options(joinedload(Holiday.branch)).order_by(Holiday.holiday_date.asc()).all()
+    return [
+        {
+            "id": h.id,
+            "holiday_date": h.holiday_date,
+            "holiday_name": h.holiday_name,
+            "branch_id": h.branch_id,
+            "description": h.description,
+            "branch_name": h.branch.branch_name if h.branch else "All Branches",
+        }
+        for h in rows
+    ]
+
+
+@router.post("/holidays", response_model=HolidayResponse)
+def create_holiday(
+    data: HolidayCreate,
+    current_user=Depends(require_roles("Admin", "HR")),
+    db: Session = Depends(get_db),
+):
+    if data.branch_id is not None and db.query(Branch).filter(Branch.id == data.branch_id).first() is None:
+        raise HTTPException(status_code=404, detail="Branch not found.")
+
+    holiday = Holiday(
+        holiday_date=data.holiday_date,
+        holiday_name=data.holiday_name.strip(),
+        branch_id=data.branch_id,
+        description=data.description.strip() if data.description else None,
+    )
+    db.add(holiday)
+    db.commit()
+    loaded = db.query(Holiday).options(joinedload(Holiday.branch)).filter(Holiday.id == holiday.id).first()
+    return {
+        "id": loaded.id,
+        "holiday_date": loaded.holiday_date,
+        "holiday_name": loaded.holiday_name,
+        "branch_id": loaded.branch_id,
+        "description": loaded.description,
+        "branch_name": loaded.branch.branch_name if loaded.branch else "All Branches",
+    }
+
+
+@router.delete("/holidays/{holiday_id}")
+def delete_holiday(
+    holiday_id: int,
+    current_user=Depends(require_roles("Admin", "HR")),
+    db: Session = Depends(get_db),
+):
+    holiday = db.query(Holiday).filter(Holiday.id == holiday_id).first()
+    if holiday is None:
+        raise HTTPException(status_code=404, detail="Holiday not found.")
+    db.delete(holiday)
+    db.commit()
+    return {"message": "Holiday deleted successfully"}
+
+
+# ---------------------------------------------------------------------------
+# Manual Punch, Period Locking & Safe Rule Recalculation
+# ---------------------------------------------------------------------------
+@router.post("/manual-punch", response_model=AttendanceResponse)
+def record_manual_punch(
+    data: ManualPunchRequest,
+    current_user=Depends(require_roles("Admin", "HR")),
+    db: Session = Depends(get_db),
+):
+    """Record or update an employee punch manually and flag it clearly as Manual Punch for reports."""
+    employee = (
+        db.query(Employee)
+        .options(joinedload(Employee.shift).joinedload(Shift.timetable))
+        .filter(Employee.id == data.employee_id)
+        .first()
+    )
+    if employee is None:
+        raise HTTPException(status_code=404, detail="Employee not found.")
+
+    if data.check_in is None and data.check_out is None:
+        raise HTTPException(status_code=400, detail="Provide at least Check-In or Check-Out time.")
+
+    existing = (
+        db.query(Attendance)
+        .filter(
+            Attendance.employee_id == data.employee_id,
+            Attendance.attendance_date == data.attendance_date,
+        )
+        .first()
+    )
+    if existing and existing.is_locked:
+        raise HTTPException(
+            status_code=409,
+            detail="Attendance record for this date is locked for closed payroll and cannot be modified.",
+        )
+
+    eff_in = data.check_in or (existing.check_in if existing else None)
+    eff_out = data.check_out or (existing.check_out if existing else None)
+
+    metrics = evaluate_shift_metrics(
+        employee=employee,
+        check_in=eff_in,
+        check_out=eff_out,
+        explicit_shift_id=data.shift_id or (existing.shift_id if existing else None),
+        requested_status="Present",
+        db=db,
+        allow_auto_status=True,
+        attendance_date=data.attendance_date,
+    )
+
+    note = data.remarks.strip() if data.remarks else f"Manual punch entered by {current_user.username}"
+    if existing:
+        existing.check_in = eff_in
+        existing.check_out = eff_out
+        existing.status = metrics["status"]
+        existing.shift_id = metrics["shift_id"]
+        existing.worked_minutes = metrics["worked_minutes"]
+        existing.late_minutes = metrics["late_minutes"]
+        existing.early_out_minutes = metrics["early_out_minutes"]
+        existing.overtime_minutes = metrics["overtime_minutes"]
+        existing.is_missed_punch = metrics["is_missed_punch"]
+        existing.is_manual_punch = True
+        existing.source = "Manual Punch"
+        existing.rule_snapshot_json = metrics["rule_snapshot_json"]
+        existing.remarks = note
+        target_id = existing.id
+    else:
+        rec = Attendance(
+            employee_id=data.employee_id,
+            attendance_date=data.attendance_date,
+            status=metrics["status"],
+            check_in=eff_in,
+            check_out=eff_out,
+            shift_id=metrics["shift_id"],
+            worked_minutes=metrics["worked_minutes"],
+            late_minutes=metrics["late_minutes"],
+            early_out_minutes=metrics["early_out_minutes"],
+            overtime_minutes=metrics["overtime_minutes"],
+            source="Manual Punch",
+            is_missed_punch=metrics["is_missed_punch"],
+            is_manual_punch=True,
+            is_locked=False,
+            rule_snapshot_json=metrics["rule_snapshot_json"],
+            remarks=note,
+        )
+        db.add(rec)
+        db.flush()
+        target_id = rec.id
+
+    db.commit()
+    loaded = _attendance_query(db).filter(Attendance.id == target_id).first()
+    return _serialize_attendance(loaded)
+
+
+def _filter_period_attendance_query(req: AttendanceLockRequest, db: Session):
+    query = db.query(Attendance).join(Employee, Attendance.employee_id == Employee.id).filter(
+        Attendance.attendance_date >= req.start_date,
+        Attendance.attendance_date <= req.end_date,
+    )
+    if req.department_id is not None:
+        query = query.filter(Employee.department_id == req.department_id)
+    if req.branch_area:
+        query = query.filter(Employee.branch_area.ilike(f"%{req.branch_area.strip()}%"))
+    return query
+
+
+@router.post("/lock")
+def lock_attendance_period(
+    req: AttendanceLockRequest,
+    current_user=Depends(require_roles("Admin", "HR")),
+    db: Session = Depends(get_db),
+):
+    """Lock daily attendance snapshots so future rule/shift edits do not alter closed payroll."""
+    records = _filter_period_attendance_query(req, db).all()
+    now = datetime.now(timezone.utc)
+    locked_count = 0
+    for rec in records:
+        if not rec.is_locked:
+            rec.is_locked = True
+            rec.locked_at = now
+            locked_count += 1
+    db.commit()
+    return {
+        "locked_count": locked_count,
+        "total_matched": len(records),
+        "message": f"Locked {locked_count} attendance snapshot records for payroll protection.",
+    }
+
+
+@router.post("/unlock")
+def unlock_attendance_period(
+    req: AttendanceLockRequest,
+    current_user=Depends(require_roles("Admin")),
+    db: Session = Depends(get_db),
+):
+    records = _filter_period_attendance_query(req, db).all()
+    unlocked_count = 0
+    for rec in records:
+        if rec.is_locked:
+            rec.is_locked = False
+            rec.locked_at = None
+            unlocked_count += 1
+    db.commit()
+    return {
+        "unlocked_count": unlocked_count,
+        "message": f"Unlocked {unlocked_count} attendance records.",
+    }
+
+
+@router.post("/recalculate")
+def recalculate_unlocked_attendance(
+    req: AttendanceLockRequest,
+    current_user=Depends(require_roles("Admin", "HR")),
+    db: Session = Depends(get_db),
+):
+    """Re-evaluate unlocked records under current Attendance Rules while leaving locked payroll snapshots untouched."""
+    records = (
+        db.query(Attendance)
+        .options(joinedload(Attendance.employee).joinedload(Employee.shift).joinedload(Shift.timetable))
+        .join(Employee, Attendance.employee_id == Employee.id)
+        .filter(
+            Attendance.attendance_date >= req.start_date,
+            Attendance.attendance_date <= req.end_date,
+        )
+    )
+    if req.department_id is not None:
+        records = records.filter(Employee.department_id == req.department_id)
+    if req.branch_area:
+        records = records.filter(Employee.branch_area.ilike(f"%{req.branch_area.strip()}%"))
+
+    all_rows = records.all()
+    recalculated = 0
+    skipped_locked = 0
+
+    for rec in all_rows:
+        if rec.is_locked:
+            skipped_locked += 1
+            continue
+        metrics = evaluate_shift_metrics(
+            employee=rec.employee,
+            check_in=rec.check_in,
+            check_out=rec.check_out,
+            explicit_shift_id=rec.shift_id,
+            requested_status=rec.status,
+            db=db,
+            allow_auto_status=True,
+            attendance_date=rec.attendance_date,
+        )
+        rec.shift_id = metrics["shift_id"]
+        rec.status = metrics["status"]
+        rec.worked_minutes = metrics["worked_minutes"]
+        rec.late_minutes = metrics["late_minutes"]
+        rec.early_out_minutes = metrics["early_out_minutes"]
+        rec.overtime_minutes = metrics["overtime_minutes"]
+        rec.is_missed_punch = metrics["is_missed_punch"]
+        rec.rule_snapshot_json = metrics["rule_snapshot_json"]
+        recalculated += 1
+
+    db.commit()
+    return {
+        "recalculated_count": recalculated,
+        "skipped_locked_count": skipped_locked,
+        "message": f"Recalculated {recalculated} unlocked records ({skipped_locked} locked snapshots preserved).",
+    }
+
+
+# ---------------------------------------------------------------------------
 # Attendance Reports & Exports (Excel / CSV)
 # ---------------------------------------------------------------------------
 def _query_filtered_attendance(
@@ -363,7 +825,7 @@ def _build_report_summary(records: list[Attendance]) -> list[AttendanceEmployeeS
                 "employee_code": emp.employee_id if emp else str(rec.employee_id),
                 "employee_name": emp.name if emp else f"Employee #{rec.employee_id}",
                 "department_name": emp.department_name if emp else None,
-                "branch_area": emp.branch_area if emp else None,
+                "branch_area": emp.branch_name if emp else None,
                 "shift_name": rec.shift.shift_name if rec.shift else (emp.shift_name if emp else None),
                 "total_days": 0,
                 "present_days": 0,
@@ -371,8 +833,11 @@ def _build_report_summary(records: list[Attendance]) -> list[AttendanceEmployeeS
                 "half_days": 0,
                 "absent_days": 0,
                 "leave_days": 0,
+                "missed_punch_days": 0,
+                "manual_punch_days": 0,
                 "total_worked_minutes": 0,
                 "total_late_minutes": 0,
+                "total_early_out_minutes": 0,
                 "total_overtime_minutes": 0,
             }
         bucket = grouped[rec.employee_id]
@@ -381,15 +846,21 @@ def _build_report_summary(records: list[Attendance]) -> list[AttendanceEmployeeS
             bucket["present_days"] += 1
         elif rec.status == "Late":
             bucket["late_days"] += 1
-        elif rec.status == "Half-Day":
+        elif rec.status in {"Half-Day", "Half Day"}:
             bucket["half_days"] += 1
         elif rec.status == "Absent":
             bucket["absent_days"] += 1
         elif rec.status == "Leave":
             bucket["leave_days"] += 1
+        elif rec.status == "Missed Punch":
+            bucket["missed_punch_days"] += 1
+
+        if rec.is_manual_punch or rec.source == "Manual Punch":
+            bucket["manual_punch_days"] += 1
 
         bucket["total_worked_minutes"] += rec.worked_minutes or 0
         bucket["total_late_minutes"] += rec.late_minutes or 0
+        bucket["total_early_out_minutes"] += rec.early_out_minutes or 0
         bucket["total_overtime_minutes"] += rec.overtime_minutes or 0
 
     rows = []
@@ -408,8 +879,11 @@ def _build_report_summary(records: list[Attendance]) -> list[AttendanceEmployeeS
                 half_days=data["half_days"],
                 absent_days=data["absent_days"],
                 leave_days=data["leave_days"],
+                missed_punch_days=data["missed_punch_days"],
+                manual_punch_days=data["manual_punch_days"],
                 total_worked_hours=round(data["total_worked_minutes"] / 60.0, 2),
                 total_late_minutes=data["total_late_minutes"],
+                total_early_out_minutes=data["total_early_out_minutes"],
                 total_overtime_hours=round(data["total_overtime_minutes"] / 60.0, 2),
             )
         )
@@ -486,9 +960,12 @@ def export_attendance_report(
             "Check Out",
             "Worked Hours",
             "Late (min)",
+            "Early Out (min)",
             "Overtime (min)",
             "Status",
             "Source",
+            "Manual Punch",
+            "Snapshot Locked",
             "Remarks",
         ])
         for rec in records:
@@ -504,9 +981,12 @@ def export_attendance_report(
                 ser["check_out"].isoformat() if ser["check_out"] else "",
                 round((ser["worked_minutes"] or 0) / 60.0, 2) if ser["worked_minutes"] is not None else "",
                 ser["late_minutes"],
+                ser["early_out_minutes"],
                 ser["overtime_minutes"],
                 ser["status"],
                 ser["source"],
+                "Manual Punch" if ser["is_manual_punch"] else "No",
+                "Locked" if ser["is_locked"] else "Unlocked",
                 ser["remarks"] or "",
             ])
         csv_bytes = io.BytesIO(out.getvalue().encode("utf-8-sig"))
@@ -531,8 +1011,11 @@ def export_attendance_report(
         "Half-Day",
         "Absent",
         "Leave",
+        "Missed Punch",
+        "Manual Punches",
         "Worked Hours",
         "Late Minutes",
+        "Early Out (min)",
         "Overtime Hours",
     ]
     ws_summary.append(summary_headers)
@@ -556,8 +1039,11 @@ def export_attendance_report(
             row.half_days,
             row.absent_days,
             row.leave_days,
+            row.missed_punch_days,
+            row.manual_punch_days,
             row.total_worked_hours,
             row.total_late_minutes,
+            row.total_early_out_minutes,
             row.total_overtime_hours,
         ])
 
@@ -573,9 +1059,12 @@ def export_attendance_report(
         "Check Out",
         "Worked Hours",
         "Late (min)",
+        "Early Out (min)",
         "Overtime (min)",
         "Status",
         "Source",
+        "Manual Punch Indicator",
+        "Snapshot Locked",
         "Remarks",
     ])
     for cell in ws_logs[1]:
@@ -596,9 +1085,12 @@ def export_attendance_report(
             ser["check_out"].isoformat() if ser["check_out"] else "",
             round((ser["worked_minutes"] or 0) / 60.0, 2) if ser["worked_minutes"] is not None else "",
             ser["late_minutes"],
+            ser["early_out_minutes"],
             ser["overtime_minutes"],
             ser["status"],
             ser["source"],
+            "MANUAL ENTRY" if ser["is_manual_punch"] else "Device / Auto",
+            "Locked" if ser["is_locked"] else "Unlocked",
             ser["remarks"] or "",
         ])
 
@@ -643,6 +1135,11 @@ def mark_attendance(
             detail="Attendance already marked for this employee on this date",
         )
 
+    is_manual = bool(
+        attendance.is_manual_punch
+        or (current_user.role in ["Admin", "HR"] and (attendance.source or "Manual") in {"Manual", "Manual Punch"})
+    )
+
     metrics = evaluate_shift_metrics(
         employee=employee,
         check_in=attendance.check_in,
@@ -651,6 +1148,7 @@ def mark_attendance(
         requested_status=attendance.status,
         db=db,
         allow_auto_status=(attendance.status == "Present" and attendance.check_in is not None),
+        attendance_date=attendance.attendance_date,
     )
 
     new_attendance = Attendance(
@@ -663,8 +1161,12 @@ def mark_attendance(
         device_id=attendance.device_id,
         worked_minutes=metrics["worked_minutes"],
         late_minutes=metrics["late_minutes"],
+        early_out_minutes=metrics["early_out_minutes"],
         overtime_minutes=metrics["overtime_minutes"],
-        source=attendance.source or ("Self Check-In" if current_user.role == "Employee" else "Manual"),
+        source=attendance.source or ("Self Check-In" if current_user.role == "Employee" else "Manual Punch"),
+        is_missed_punch=metrics["is_missed_punch"],
+        is_manual_punch=is_manual,
+        rule_snapshot_json=metrics["rule_snapshot_json"],
         remarks=attendance.remarks,
     )
 
@@ -721,7 +1223,7 @@ def get_attendance_summary(
 
     total_present = db.query(Attendance).filter(
         Attendance.employee_id == employee_id,
-        Attendance.status.in_(["Present", "Late", "Half-Day"]),
+        Attendance.status.in_(["Present", "Late", "Half-Day", "Half Day"]),
     ).count()
 
     total_absent = db.query(Attendance).filter(
@@ -773,6 +1275,12 @@ def update_attendance(
     if attendance is None:
         raise HTTPException(status_code=404, detail="Attendance record not found")
 
+    if attendance.is_locked:
+        raise HTTPException(
+            status_code=409,
+            detail="This attendance snapshot is locked for closed payroll and cannot be edited.",
+        )
+
     ensure_self_or_hr(current_user, attendance.employee_id)
     ensure_self_or_hr(current_user, attendance_data.employee_id)
 
@@ -804,6 +1312,7 @@ def update_attendance(
         requested_status=attendance_data.status,
         db=db,
         allow_auto_status=False,
+        attendance_date=attendance_data.attendance_date,
     )
 
     attendance.employee_id = attendance_data.employee_id
@@ -816,9 +1325,14 @@ def update_attendance(
         attendance.device_id = attendance_data.device_id
     attendance.worked_minutes = metrics["worked_minutes"]
     attendance.late_minutes = metrics["late_minutes"]
+    attendance.early_out_minutes = metrics["early_out_minutes"]
     attendance.overtime_minutes = metrics["overtime_minutes"]
+    attendance.is_missed_punch = metrics["is_missed_punch"]
+    attendance.rule_snapshot_json = metrics["rule_snapshot_json"]
     if attendance_data.source:
         attendance.source = attendance_data.source
+    if attendance_data.is_manual_punch:
+        attendance.is_manual_punch = True
     attendance.remarks = attendance_data.remarks
 
     db.commit()
@@ -835,6 +1349,12 @@ def delete_attendance(
     attendance = db.query(Attendance).filter(Attendance.id == attendance_id).first()
     if attendance is None:
         raise HTTPException(status_code=404, detail="Attendance record not found")
+
+    if attendance.is_locked:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot delete a locked attendance snapshot tied to closed payroll.",
+        )
 
     db.delete(attendance)
     db.commit()

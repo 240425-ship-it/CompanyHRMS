@@ -1,11 +1,14 @@
 from sqlalchemy import (
+    Boolean,
     Column,
+    Date,
+    DateTime,
+    ForeignKey,
     Integer,
     String,
-    Date,
+    Text,
     Time,
-    ForeignKey,
-    UniqueConstraint
+    UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
 
@@ -45,8 +48,15 @@ class Attendance(Base):
 
     worked_minutes = Column(Integer, nullable=True)
     late_minutes = Column(Integer, nullable=True, default=0)
+    early_out_minutes = Column(Integer, nullable=True, default=0)
     overtime_minutes = Column(Integer, nullable=True, default=0)
     source = Column(String, nullable=True, default="Manual")
+
+    is_missed_punch = Column(Boolean, nullable=False, default=False)
+    is_manual_punch = Column(Boolean, nullable=False, default=False)
+    is_locked = Column(Boolean, nullable=False, default=False)
+    locked_at = Column(DateTime(timezone=True), nullable=True)
+    rule_snapshot_json = Column(Text, nullable=True)
 
     remarks = Column(String, nullable=True)
 

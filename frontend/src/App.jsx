@@ -11,6 +11,8 @@ const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Profile = lazy(() => import('./pages/Profile'))
 const Employees = lazy(() => import('./pages/Employees'))
 const Departments = lazy(() => import('./pages/Departments'))
+const Positions = lazy(() => import('./pages/Positions'))
+const Branches = lazy(() => import('./pages/Branches'))
 const Payroll = lazy(() => import('./pages/Payroll'))
 const Attendance = lazy(() => import('./pages/Attendance'))
 const Devices = lazy(() => import('./pages/Devices'))
@@ -27,9 +29,16 @@ const ROUTE_META = {
   '/login': ['Sign In', 'Sign in to the CompanyHRMS workforce and HR portal.'],
   '/': ['Dashboard', 'Overview of workforce headcount, attendance, leaves, and payroll.'],
   '/profile': ['My Profile', 'View your employee details, attendance summary, leaves, and payslips.'],
-  '/employees': ['Employees', 'Manage company employee profiles, departments, and directory exports.'],
+  '/employees': ['Employees', 'Manage company employee profiles, positions, branches, and directory exports.'],
   '/departments': ['Departments', 'Manage company departments and staff distribution.'],
-  '/attendance': ['Attendance', 'Daily check-ins, shifts, timetables, and exportable attendance reports.'],
+  '/positions': ['Positions & Designations', 'Manage company job positions and designations.'],
+  '/branches': ['Branch / Area', 'Manage company branches, sites, and work areas.'],
+  '/attendance': ['Attendance', 'Daily check-ins, manual punch indicators, and exportable attendance reports.'],
+  '/attendance/timetables': ['Timetables', 'Configure Flexible & Normal attendance timetables and rollover cutoffs.'],
+  '/attendance/shifts': ['Shifts', 'Manage company shifts and weekly working days.'],
+  '/attendance/assign-schedule': ['Assign Schedule', 'Assign shifts and timetables to employees individually or in bulk.'],
+  '/attendance/manual-punch': ['Manual Punch', 'Enter manual attendance punches clearly tagged in reports.'],
+  '/attendance/rules': ['Attendance Rules', 'Configure priority attendance rules, holidays, and payroll snapshot locking.'],
   '/devices': ['Biometric Devices', 'Register biometric terminals, punch attendance, and sync device logs.'],
   '/leaves': ['Leave Management', 'Submit, review, and approve employee leave requests.'],
   '/payroll': ['Payroll', 'Manage monthly salaries, disbursements, and employee payslips.'],
@@ -131,6 +140,24 @@ function App() {
           />
 
           <Route
+            path="/positions"
+            element={
+              <ProtectedRoute allowedRoles={ADMIN_HR}>
+                <Positions />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/branches"
+            element={
+              <ProtectedRoute allowedRoles={ADMIN_HR}>
+                <Branches />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
             path="/payroll"
             element={
               <ProtectedRoute allowedRoles={ADMIN_HR}>
@@ -143,7 +170,52 @@ function App() {
             path="/attendance"
             element={
               <ProtectedRoute allowedRoles={ALL_ROLES}>
-                <Attendance />
+                <Attendance key="logs" initialTab="logs" />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/attendance/timetables"
+            element={
+              <ProtectedRoute allowedRoles={ADMIN_HR}>
+                <Attendance key="timetables" initialTab="timetables" />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/attendance/shifts"
+            element={
+              <ProtectedRoute allowedRoles={ADMIN_HR}>
+                <Attendance key="shifts" initialTab="shifts" />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/attendance/assign-schedule"
+            element={
+              <ProtectedRoute allowedRoles={ADMIN_HR}>
+                <Attendance key="assign" initialTab="assign" />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/attendance/manual-punch"
+            element={
+              <ProtectedRoute allowedRoles={ADMIN_HR}>
+                <Attendance key="manual" initialTab="manual" />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/attendance/rules"
+            element={
+              <ProtectedRoute allowedRoles={ADMIN_HR}>
+                <Attendance key="rules" initialTab="rules" />
               </ProtectedRoute>
             }
           />

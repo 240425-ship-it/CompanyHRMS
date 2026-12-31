@@ -16,6 +16,9 @@ import AppShell from '../components/AppShell'
 import Modal from '../components/Modal'
 import api, { downloadAuthorizedFile } from '../services/api'
 
+const EMPLOYEE_TYPES = ['Full-Time', 'Part-Time', 'Contract', 'Intern', 'Probation']
+const GENDERS = ['Male', 'Female', 'Other', 'Prefer not to say']
+
 const EMPTY_FORM = {
   employee_id: '',
   name: '',
@@ -28,6 +31,17 @@ const EMPTY_FORM = {
   local_address: '',
   home_address: '',
   branch_area: '',
+  branch_id: '',
+  position_id: '',
+  designation: '',
+  employee_type: 'Full-Time',
+  joining_date: '',
+  gender: '',
+  nationality: '',
+  date_of_birth: '',
+  emergency_contact_name: '',
+  emergency_contact_relation: '',
+  emergency_contact_phone: '',
   biometric_user_id: '',
   basic_salary: '0',
   allowances: '0',
@@ -46,6 +60,8 @@ function Employees() {
 
   const [employees, setEmployees] = useState([])
   const [departments, setDepartments] = useState([])
+  const [positions, setPositions] = useState([])
+  const [branches, setBranches] = useState([])
   const [shifts, setShifts] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -64,7 +80,6 @@ function Employees() {
   const [saving, setSaving] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState(null)
 
-  // Bulk Excel import state
   const [importFile, setImportFile] = useState(null)
   const [updateExisting, setUpdateExisting] = useState(false)
   const [createMissingDepts, setCreateMissingDepts] = useState(true)
@@ -73,13 +88,17 @@ function Employees() {
   const [importError, setImportError] = useState('')
 
   const refreshEmployees = async () => {
-    const [empRes, deptRes, shiftRes] = await Promise.all([
+    const [empRes, deptRes, posRes, brRes, shiftRes] = await Promise.all([
       api.get('/employees/'),
       api.get('/departments/'),
+      api.get('/positions/').catch(() => ({ data: [] })),
+      api.get('/branches/').catch(() => ({ data: [] })),
       api.get('/attendance/shifts').catch(() => ({ data: [] })),
     ])
     setEmployees(Array.isArray(empRes.data) ? empRes.data : empRes.data.employees || [])
     setDepartments(Array.isArray(deptRes.data) ? deptRes.data : deptRes.data.departments || [])
+    setPositions(Array.isArray(posRes.data) ? posRes.data : [])
+    setBranches(Array.isArray(brRes.data) ? brRes.data : [])
     setShifts(Array.isArray(shiftRes.data) ? shiftRes.data : [])
   }
 
@@ -88,14 +107,18 @@ function Employees() {
 
     async function load() {
       try {
-        const [empRes, deptRes, shiftRes] = await Promise.all([
+        const [empRes, deptRes, posRes, brRes, shiftRes] = await Promise.all([
           api.get('/employees/'),
           api.get('/departments/'),
+          api.get('/positions/').catch(() => ({ data: [] })),
+          api.get('/branches/').catch(() => ({ data: [] })),
           api.get('/attendance/shifts').catch(() => ({ data: [] })),
         ])
         if (!active) return
         setEmployees(Array.isArray(empRes.data) ? empRes.data : empRes.data.employees || [])
         setDepartments(Array.isArray(deptRes.data) ? deptRes.data : deptRes.data.departments || [])
+        setPositions(Array.isArray(posRes.data) ? posRes.data : [])
+        setBranches(Array.isArray(brRes.data) ? brRes.data : [])
         setShifts(Array.isArray(shiftRes.data) ? shiftRes.data : [])
       } catch {
         if (active) setError('Unable to load employees.')
@@ -112,13 +135,14 @@ function Employees() {
 
   const branchOptions = useMemo(() => {
     const set = new Set()
+    for (const b of branches) {
+      if (b.branch_name) set.add(b.branch_name.trim())
+    }
     for (const emp of employees) {
-      if (emp.branch_area && emp.branch_area.trim()) {
-        set.add(emp.branch_area.trim())
-      }
+      if (emp.branch_name && emp.branch_name.trim()) set.add(emp.branch_name.trim())
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b))
-  }, [employees])
+  }, [branches, employees])
 
   const filteredEmployees = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -126,14 +150,15 @@ function Employees() {
       const matchesDept =
         deptFilter === 'all' || String(emp.department_id) === String(deptFilter)
       const matchesBranch =
-        branchFilter === 'all' || (emp.branch_area || '').trim() === branchFilter
+        branchFilter === 'all' || (emp.branch_name || emp.branch_area || '').trim() === branchFilter
       const matchesQuery =
         !q ||
         (emp.name || '').toLowerCase().includes(q) ||
         (emp.employee_id || '').toLowerCase().includes(q) ||
         (emp.email_address || '').toLowerCase().includes(q) ||
         (emp.phone_no || '').toLowerCase().includes(q) ||
-        (emp.branch_area || '').toLowerCase().includes(q) ||
+        (emp.position_name || emp.designation || '').toLowerCase().includes(q) ||
+        (emp.branch_name || emp.branch_area || '').toLowerCase().includes(q) ||
         (emp.biometric_user_id || '').toLowerCase().includes(q)
       return matchesDept && matchesBranch && matchesQuery
     })
@@ -153,6 +178,9 @@ function Employees() {
       employee_id: `EMP-${nextNum}`,
       biometric_user_id: String(employees.length + 101),
       department_id: departments[0]?.id ? String(departments[0].id) : '',
+      position_id: positions[0]?.id ? String(positions[0].id) : '',
+      branch_id: branches[0]?.id ? String(branches[0].id) : '',
+      branch_area: branches[0]?.branch_name || '',
       shift_id: shifts[0]?.id ? String(shifts[0].id) : '',
     })
     setSelectedEmp(null)
@@ -174,6 +202,17 @@ function Employees() {
       local_address: emp.local_address || '',
       home_address: emp.home_address || '',
       branch_area: emp.branch_area || '',
+      branch_id: emp.branch_id ? String(emp.branch_id) : '',
+      position_id: emp.position_id ? String(emp.position_id) : '',
+      designation: emp.designation || '',
+      employee_type: emp.employee_type || 'Full-Time',
+      joining_date: emp.joining_date || '',
+      gender: emp.gender || '',
+      nationality: emp.nationality || '',
+      date_of_birth: emp.date_of_birth || '',
+      emergency_contact_name: emp.emergency_contact_name || '',
+      emergency_contact_relation: emp.emergency_contact_relation || '',
+      emergency_contact_phone: emp.emergency_contact_phone || '',
       biometric_user_id: emp.biometric_user_id || '',
       basic_salary: String(emp.basic_salary ?? 0),
       allowances: String(emp.allowances ?? 0),
@@ -225,6 +264,7 @@ function Employees() {
 
     setSaving(true)
 
+    const selectedBranchObj = branches.find((b) => String(b.id) === String(form.branch_id))
     const payload = {
       employee_id: form.employee_id.trim(),
       name: form.name.trim(),
@@ -236,7 +276,18 @@ function Employees() {
       passport_number: form.passport_number.trim() || null,
       local_address: form.local_address.trim() || null,
       home_address: form.home_address.trim() || null,
-      branch_area: form.branch_area.trim() || null,
+      branch_area: selectedBranchObj ? selectedBranchObj.branch_name : form.branch_area.trim() || null,
+      branch_id: form.branch_id ? Number(form.branch_id) : null,
+      position_id: form.position_id ? Number(form.position_id) : null,
+      designation: form.designation.trim() || null,
+      employee_type: form.employee_type || 'Full-Time',
+      joining_date: form.joining_date || null,
+      gender: form.gender || null,
+      nationality: form.nationality.trim() || null,
+      date_of_birth: form.date_of_birth || null,
+      emergency_contact_name: form.emergency_contact_name.trim() || null,
+      emergency_contact_relation: form.emergency_contact_relation.trim() || null,
+      emergency_contact_phone: form.emergency_contact_phone.trim() || null,
       biometric_user_id: form.biometric_user_id.trim() || null,
       basic_salary: basic,
       allowances,
@@ -332,7 +383,13 @@ function Employees() {
       'Employee ID',
       'Name',
       'Department',
+      'Designation / Position',
       'Branch / Area',
+      'Employee Type',
+      'Joining Date',
+      'Gender',
+      'Nationality',
+      'Date of Birth',
       'Reporting Manager',
       'Shift',
       'Biometric PIN',
@@ -343,13 +400,22 @@ function Employees() {
       'Basic Salary',
       'Allowances',
       'Default Deductions',
+      'Emergency Contact Name',
+      'Emergency Relation',
+      'Emergency Phone',
       'Local Address',
     ]
     const rows = filteredEmployees.map((emp) => [
       emp.employee_id,
       emp.name,
       emp.department_name || 'Unassigned',
-      emp.branch_area || '',
+      emp.position_name || emp.designation || '',
+      emp.branch_name || emp.branch_area || '',
+      emp.employee_type || '',
+      emp.joining_date || '',
+      emp.gender || '',
+      emp.nationality || '',
+      emp.date_of_birth || '',
       emp.reporting_manager_name || '',
       emp.shift_name || '',
       emp.biometric_user_id || '',
@@ -360,6 +426,9 @@ function Employees() {
       emp.basic_salary ?? 0,
       emp.allowances ?? 0,
       emp.default_deductions ?? 0,
+      emp.emergency_contact_name || '',
+      emp.emergency_contact_relation || '',
+      emp.emergency_contact_phone || '',
       emp.local_address || '',
     ])
     const csv = [headers, ...rows]
@@ -402,7 +471,7 @@ function Employees() {
                   if (val) setSearchParams({ q: val })
                   else setSearchParams({})
                 }}
-                placeholder="Search ID, name, branch, PIN..."
+                placeholder="Search ID, name, designation, branch..."
                 className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-sm outline-none focus:border-teal-600"
               />
             </div>
@@ -512,9 +581,9 @@ function Employees() {
               <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="px-4 py-3">Employee</th>
-                  <th className="px-4 py-3">Dept &amp; Branch</th>
+                  <th className="px-4 py-3">Dept, Position &amp; Branch</th>
+                  <th className="px-4 py-3">Type &amp; Joining</th>
                   <th className="px-4 py-3">Manager &amp; Shift</th>
-                  <th className="px-4 py-3">Contact</th>
                   <th className="px-4 py-3">ID &amp; Expiry</th>
                   <th className="px-4 py-3">Base Pay</th>
                   <th className="px-4 py-3 text-right">Actions</th>
@@ -529,22 +598,28 @@ function Employees() {
                         {emp.employee_id}
                         {emp.biometric_user_id ? ` · PIN ${emp.biometric_user_id}` : ''}
                       </p>
+                      <p className="text-xs text-slate-500">{emp.email_address}</p>
                     </td>
                     <td className="px-4 py-3">
                       <span className="inline-flex rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
                         {emp.department_name || 'Unassigned'}
                       </span>
-                      <p className="mt-1 text-xs text-slate-500">{emp.branch_area || '—'}</p>
+                      <p className="mt-1 text-xs font-medium text-slate-800">
+                        {emp.position_name || emp.designation || 'No designation'}
+                      </p>
+                      <p className="text-xs text-slate-500">{emp.branch_name || emp.branch_area || '—'}</p>
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      <p className="font-medium text-slate-800">{emp.employee_type || 'Full-Time'}</p>
+                      <p className="text-slate-500 tabular-nums">
+                        {emp.joining_date ? `Joined ${emp.joining_date}` : 'No join date'}
+                      </p>
                     </td>
                     <td className="px-4 py-3">
                       <p className="text-xs font-medium text-slate-800">
                         {emp.reporting_manager_name || 'No manager'}
                       </p>
                       <p className="text-xs text-slate-500">{emp.shift_name || 'Default shift'}</p>
-                    </td>
-                    <td className="px-4 py-3">
-                      <p className="text-xs text-slate-700">{emp.email_address}</p>
-                      <p className="text-xs text-slate-500 tabular-nums">{emp.phone_no || '—'}</p>
                     </td>
                     <td className="px-4 py-3 tabular-nums">
                       <p className="text-xs font-medium text-slate-700">{emp.national_id || '—'}</p>
@@ -655,7 +730,7 @@ function Employees() {
         open={modalMode === 'create' || modalMode === 'edit'}
         onClose={() => setModalMode(null)}
         title={modalMode === 'create' ? 'Add employee' : 'Edit employee'}
-        subtitle="Identity, branch/area, reporting manager, shift, ID expiry, and salary defaults"
+        subtitle="Identity, designation, branch/area, personal details, emergency contact, and salary defaults"
         size="lg"
       >
         <form id="employee-form" onSubmit={handleSave} className="space-y-5">
@@ -665,10 +740,10 @@ function Employees() {
             </div>
           )}
 
-          {/* Core Identity & Organization */}
+          {/* Employment & Organization */}
           <div>
             <h3 className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Identity &amp; Organization
+              Employment &amp; Organization
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
               <div>
@@ -731,12 +806,82 @@ function Employees() {
               </div>
 
               <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Position / Designation</label>
+                <select
+                  value={form.position_id}
+                  onChange={(e) => {
+                    const pos = positions.find((p) => String(p.id) === e.target.value)
+                    setForm({
+                      ...form,
+                      position_id: e.target.value,
+                      designation: pos ? pos.position_name : '',
+                    })
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-teal-600"
+                >
+                  <option value="">Unassigned</option>
+                  {positions.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.position_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">Branch / Area</label>
+                {branches.length > 0 ? (
+                  <select
+                    value={form.branch_id}
+                    onChange={(e) => {
+                      const br = branches.find((b) => String(b.id) === e.target.value)
+                      setForm({
+                        ...form,
+                        branch_id: e.target.value,
+                        branch_area: br ? br.branch_name : '',
+                      })
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-teal-600"
+                  >
+                    <option value="">Unassigned</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.branch_name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={form.branch_area}
+                    onChange={(e) => setForm({ ...form, branch_area: e.target.value })}
+                    placeholder="e.g. Head Office"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+                  />
+                )}
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Employee Type</label>
+                <select
+                  value={form.employee_type}
+                  onChange={(e) => setForm({ ...form, employee_type: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-teal-600"
+                >
+                  {EMPLOYEE_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Joining Date</label>
                 <input
-                  type="text"
-                  value={form.branch_area}
-                  onChange={(e) => setForm({ ...form, branch_area: e.target.value })}
-                  placeholder="e.g. Head Office, Warehouse B"
+                  type="date"
+                  value={form.joining_date}
+                  onChange={(e) => setForm({ ...form, joining_date: e.target.value })}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
                 />
               </div>
@@ -780,6 +925,84 @@ function Employees() {
                   value={form.biometric_user_id}
                   onChange={(e) => setForm({ ...form, biometric_user_id: e.target.value })}
                   placeholder="e.g. 101"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Personal & Emergency Contact Details */}
+          <div>
+            <h3 className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Personal &amp; Emergency Contact Details
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Gender</label>
+                <select
+                  value={form.gender}
+                  onChange={(e) => setForm({ ...form, gender: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-teal-600"
+                >
+                  <option value="">Select</option>
+                  {GENDERS.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Nationality</label>
+                <input
+                  type="text"
+                  value={form.nationality}
+                  onChange={(e) => setForm({ ...form, nationality: e.target.value })}
+                  placeholder="e.g. Indian, Saudi"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Date of Birth</label>
+                <input
+                  type="date"
+                  value={form.date_of_birth}
+                  onChange={(e) => setForm({ ...form, date_of_birth: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Emergency Contact Name</label>
+                <input
+                  type="text"
+                  value={form.emergency_contact_name}
+                  onChange={(e) => setForm({ ...form, emergency_contact_name: e.target.value })}
+                  placeholder="Full name"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Relationship</label>
+                <input
+                  type="text"
+                  value={form.emergency_contact_relation}
+                  onChange={(e) => setForm({ ...form, emergency_contact_relation: e.target.value })}
+                  placeholder="e.g. Spouse, Parent"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Emergency Contact Phone</label>
+                <input
+                  type="text"
+                  value={form.emergency_contact_phone}
+                  onChange={(e) => setForm({ ...form, emergency_contact_phone: e.target.value })}
+                  placeholder="+91 ..."
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
                 />
               </div>
@@ -939,7 +1162,7 @@ function Employees() {
             <div>
               <p className="text-sm font-semibold text-slate-900">Step 1: Download Excel template</p>
               <p className="text-xs text-slate-600">
-                Includes all columns (salary details, branch/area, ID expiry, reporting manager, shift, and biometric PIN).
+                Includes all columns (designation, branch/area, employee type, joining date, personal &amp; emergency details, salary, ID expiry, shift, and PIN).
               </p>
             </div>
             <button
@@ -981,7 +1204,7 @@ function Employees() {
                 onChange={(e) => setCreateMissingDepts(e.target.checked)}
                 className="rounded border-slate-300 text-teal-700"
               />
-              <span>Automatically create missing departments referenced in the spreadsheet</span>
+              <span>Auto-create missing departments, positions, and branches from spreadsheet</span>
             </label>
           </div>
 
@@ -1043,7 +1266,7 @@ function Employees() {
         title={selectedEmp?.name || 'Employee details'}
         subtitle={
           selectedEmp
-            ? `${selectedEmp.employee_id} · ${selectedEmp.department_name || 'Unassigned'}`
+            ? `${selectedEmp.employee_id} · ${selectedEmp.position_name || selectedEmp.designation || 'No designation'} · ${selectedEmp.department_name || 'Unassigned'}`
             : ''
         }
         size="lg"
@@ -1054,17 +1277,28 @@ function Employees() {
               ['Email Address', selectedEmp.email_address],
               ['Phone Number', selectedEmp.phone_no || '—'],
               ['Department', selectedEmp.department_name || 'Unassigned'],
-              ['Branch / Area', selectedEmp.branch_area || '—'],
+              ['Position / Designation', selectedEmp.position_name || selectedEmp.designation || '—'],
+              ['Branch / Area', selectedEmp.branch_name || selectedEmp.branch_area || '—'],
+              ['Employee Type', selectedEmp.employee_type || 'Full-Time'],
+              ['Joining Date', selectedEmp.joining_date || '—'],
               ['Reporting Manager', selectedEmp.reporting_manager_name || 'None'],
               ['Assigned Shift', selectedEmp.shift_name || 'Default Company Shift'],
               ['Biometric PIN', selectedEmp.biometric_user_id || '—'],
+              ['Gender', selectedEmp.gender || '—'],
+              ['Nationality', selectedEmp.nationality || '—'],
+              ['Date of Birth', selectedEmp.date_of_birth || '—'],
               ['National ID', selectedEmp.national_id || '—'],
               ['ID Expiry Date', selectedEmp.id_expiry_date || '—'],
               ['Passport Number', selectedEmp.passport_number || '—'],
               ['Basic Salary', formatCurrency(selectedEmp.basic_salary)],
               ['Allowances', formatCurrency(selectedEmp.allowances)],
               ['Default Deductions', formatCurrency(selectedEmp.default_deductions)],
-              ['National Address', selectedEmp.national_address || '—'],
+              [
+                'Emergency Contact',
+                selectedEmp.emergency_contact_name
+                  ? `${selectedEmp.emergency_contact_name} (${selectedEmp.emergency_contact_relation || 'Contact'}) · ${selectedEmp.emergency_contact_phone || '—'}`
+                  : '—',
+              ],
               ['Local Address', selectedEmp.local_address || '—'],
               ['Home Address', selectedEmp.home_address || '—'],
             ].map(([label, val]) => (

@@ -24,6 +24,20 @@ class Employee(Base):
     home_address = Column(String)
 
     branch_area = Column(String, nullable=True)
+    branch_id = Column(Integer, ForeignKey("branches.id", ondelete="SET NULL"), nullable=True)
+    position_id = Column(Integer, ForeignKey("positions.id", ondelete="SET NULL"), nullable=True)
+    designation = Column(String, nullable=True)
+    employee_type = Column(String, nullable=True, default="Full-Time")
+    joining_date = Column(Date, nullable=True)
+
+    gender = Column(String, nullable=True)
+    nationality = Column(String, nullable=True)
+    date_of_birth = Column(Date, nullable=True)
+
+    emergency_contact_name = Column(String, nullable=True)
+    emergency_contact_relation = Column(String, nullable=True)
+    emergency_contact_phone = Column(String, nullable=True)
+
     biometric_user_id = Column(String, nullable=True, index=True)
 
     basic_salary = Column(Numeric(12, 2), nullable=True, default=0)
@@ -54,6 +68,16 @@ class Employee(Base):
         back_populates="employees"
     )
 
+    position = relationship(
+        "Position",
+        back_populates="employees"
+    )
+
+    branch = relationship(
+        "Branch",
+        back_populates="employees"
+    )
+
     reporting_manager = relationship(
         "Employee",
         remote_side=[id],
@@ -76,6 +100,18 @@ class Employee(Base):
         if self.department:
             return self.department.department_name
         return None
+
+    @property
+    def position_name(self):
+        if self.position:
+            return self.position.position_name
+        return self.designation
+
+    @property
+    def branch_name(self):
+        if self.branch:
+            return self.branch.branch_name
+        return self.branch_area
 
     @property
     def reporting_manager_name(self):

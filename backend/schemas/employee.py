@@ -14,6 +14,17 @@ class EmployeeCreate(BaseModel):
     local_address: str | None = None
     home_address: str | None = None
     branch_area: str | None = None
+    branch_id: int | None = None
+    position_id: int | None = None
+    designation: str | None = None
+    employee_type: str | None = "Full-Time"
+    joining_date: date | None = None
+    gender: str | None = None
+    nationality: str | None = None
+    date_of_birth: date | None = None
+    emergency_contact_name: str | None = None
+    emergency_contact_relation: str | None = None
+    emergency_contact_phone: str | None = None
     biometric_user_id: str | None = None
     basic_salary: float | None = 0
     allowances: float | None = 0
@@ -33,6 +44,8 @@ class EmployeeCreate(BaseModel):
 class EmployeeResponse(EmployeeCreate):
     id: int
     department_name: str | None = None
+    position_name: str | None = None
+    branch_name: str | None = None
     reporting_manager_name: str | None = None
     reporting_manager_code: str | None = None
     shift_name: str | None = None

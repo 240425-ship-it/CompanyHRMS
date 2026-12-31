@@ -207,6 +207,10 @@ def _consolidate_punches_to_attendance(
             .filter(Attendance.employee_id == emp_id, Attendance.attendance_date == att_date)
             .first()
         )
+        if existing_att and existing_att.is_locked:
+            for p in day_punches:
+                p.processed_to_attendance = True
+            continue
 
         if existing_att and existing_att.check_in and existing_att.check_in < first_time:
             first_time = existing_att.check_in
@@ -224,6 +228,8 @@ def _consolidate_punches_to_attendance(
             requested_status="Present",
             db=db,
             allow_auto_status=True,
+            attendance_date=att_date,
+            paired_punches=[p.punch_time for p in ordered],
         )
 
         remark_note = f"Synced from biometric device {device.device_name} ({device.serial_number})"
@@ -235,7 +241,10 @@ def _consolidate_punches_to_attendance(
             existing_att.device_id = device.id
             existing_att.worked_minutes = metrics["worked_minutes"]
             existing_att.late_minutes = metrics["late_minutes"]
+            existing_att.early_out_minutes = metrics["early_out_minutes"]
             existing_att.overtime_minutes = metrics["overtime_minutes"]
+            existing_att.is_missed_punch = metrics["is_missed_punch"]
+            existing_att.rule_snapshot_json = metrics["rule_snapshot_json"]
             existing_att.source = "Biometric"
             if not existing_att.remarks:
                 existing_att.remarks = remark_note
@@ -252,7 +261,11 @@ def _consolidate_punches_to_attendance(
                     device_id=device.id,
                     worked_minutes=metrics["worked_minutes"],
                     late_minutes=metrics["late_minutes"],
+                    early_out_minutes=metrics["early_out_minutes"],
                     overtime_minutes=metrics["overtime_minutes"],
+                    is_missed_punch=metrics["is_missed_punch"],
+                    is_manual_punch=False,
+                    rule_snapshot_json=metrics["rule_snapshot_json"],
                     source="Biometric",
                     remarks=remark_note,
                 )

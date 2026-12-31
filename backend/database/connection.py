@@ -71,10 +71,31 @@ def ensure_schema_columns() -> None:
         "employees": [
             ("id_expiry_date", "DATE"),
             ("branch_area", "VARCHAR"),
+            ("designation", "VARCHAR"),
+            ("employee_type", "VARCHAR DEFAULT 'Full-Time'"),
+            ("joining_date", "DATE"),
+            ("gender", "VARCHAR"),
+            ("nationality", "VARCHAR"),
+            ("date_of_birth", "DATE"),
+            ("emergency_contact_name", "VARCHAR"),
+            ("emergency_contact_relation", "VARCHAR"),
+            ("emergency_contact_phone", "VARCHAR"),
             ("biometric_user_id", "VARCHAR"),
             ("basic_salary", "NUMERIC(12, 2) DEFAULT 0"),
             ("allowances", "NUMERIC(12, 2) DEFAULT 0"),
             ("default_deductions", "NUMERIC(12, 2) DEFAULT 0"),
+            (
+                "branch_id",
+                "INTEGER REFERENCES branches(id) ON DELETE SET NULL"
+                if dialect != "sqlite"
+                else "INTEGER",
+            ),
+            (
+                "position_id",
+                "INTEGER REFERENCES positions(id) ON DELETE SET NULL"
+                if dialect != "sqlite"
+                else "INTEGER",
+            ),
             (
                 "reporting_manager_id",
                 "INTEGER REFERENCES employees(id) ON DELETE SET NULL"
@@ -87,6 +108,10 @@ def ensure_schema_columns() -> None:
                 if dialect != "sqlite"
                 else "INTEGER",
             ),
+        ],
+        "timetables": [
+            ("timetable_type", "VARCHAR DEFAULT 'Normal'"),
+            ("rollover_cutoff_time", "TIME DEFAULT '04:00:00'"),
         ],
         "attendance": [
             (
@@ -103,8 +128,17 @@ def ensure_schema_columns() -> None:
             ),
             ("worked_minutes", "INTEGER"),
             ("late_minutes", "INTEGER DEFAULT 0"),
+            ("early_out_minutes", "INTEGER DEFAULT 0"),
             ("overtime_minutes", "INTEGER DEFAULT 0"),
             ("source", "VARCHAR DEFAULT 'Manual'"),
+            ("is_missed_punch", "BOOLEAN DEFAULT FALSE"),
+            ("is_manual_punch", "BOOLEAN DEFAULT FALSE"),
+            ("is_locked", "BOOLEAN DEFAULT FALSE"),
+            (
+                "locked_at",
+                "TIMESTAMPTZ" if dialect != "sqlite" else "DATETIME",
+            ),
+            ("rule_snapshot_json", "TEXT"),
         ],
     }
 
